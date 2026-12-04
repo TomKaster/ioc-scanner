@@ -1,4 +1,4 @@
-"""Core data models. ``Reason``, ``Verdict`` and ``Run`` arrive with the verdict engine (M5)."""
+"""Core data models: indicators, source results and signals, verdicts and runs."""
 
 from __future__ import annotations
 
@@ -88,3 +88,60 @@ class SourceResult(BaseModel):
             if sig.name == name:
                 return sig.value
         return None
+
+
+class VerdictLevel(StrEnum):
+    """Never "clean": the best an indicator can get is ``no_detections`` (decision 10)."""
+
+    MALICIOUS = "malicious"
+    SUSPICIOUS = "suspicious"
+    NO_DETECTIONS = "no_detections"
+    UNKNOWN = "unknown"
+
+    @property
+    def label(self) -> str:
+        return self.value.replace("_", " ")
+
+
+class ReasonSeverity(StrEnum):
+    MALICIOUS = "malicious"
+    SUSPICIOUS = "suspicious"
+    INFO = "info"  # context that never changes the level, e.g. a known benign service
+
+
+class Reason(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    rule_id: str
+    text: str
+    source: str
+    severity: ReasonSeverity
+
+
+class Coverage(BaseModel):
+    """How many applicable sources answered (``ok`` or ``not_found``)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    answered: int
+    applicable: int
+
+    def __str__(self) -> str:
+        return f"{self.answered}/{self.applicable}"
+
+
+class Verdict(BaseModel):
+    indicator: Indicator
+    level: VerdictLevel
+    reasons: list[Reason] = Field(default_factory=list)
+    coverage: Coverage
+
+
+class Run(BaseModel):
+    """One scan: what was found, what each source said, and the verdicts."""
+
+    id: str
+    created_at: datetime
+    indicators: list[Indicator]
+    results: list[SourceResult]
+    verdicts: list[Verdict]

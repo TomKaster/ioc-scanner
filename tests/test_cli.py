@@ -189,7 +189,9 @@ def test_no_cache_creates_no_db(scan_env: respx.MockRouter, tmp_path: Path) -> N
 def test_scan_json(scan_env: respx.MockRouter) -> None:
     result = runner.invoke(app, ["scan", "--json", SCAN_TEXT])
     assert result.exit_code == 0, result.output
-    data = {(d["source"], d["indicator"]["value"]): d for d in json.loads(result.output)}
+    run = json.loads(result.output)
+    assert set(run) == {"id", "created_at", "indicators", "results", "verdicts"}
+    data = {(d["source"], d["indicator"]["value"]): d for d in run["results"]}
     hit = data[("internetdb", "8.8.8.8")]
     assert hit["status"] == "ok"
     assert {"source": "internetdb", "name": "ports", "value": [53, 443]} in hit["signals"]

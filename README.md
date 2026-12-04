@@ -4,8 +4,8 @@ Paste an alert, email headers or a log snippet; get every indicator (hashes, IPs
 URLs, emails) extracted and, in later milestones, checked against several free threat-intel
 sources at once, with one verdict per indicator, ready to paste into a ticket.
 
-> **Status: pre-alpha.** Indicator extraction, key management and lookups in seven sources
-> work today. Verdicts, exports, local file hashing and the desktop GUI are still being built.
+> **Status: pre-alpha.** Indicator extraction, key management, lookups in seven sources and
+> verdicts work today. Exports, local file hashing and the desktop GUI are still being built.
 
 - A personal, open-source tool. **Bring your own free API keys**; you are responsible for
   following each source's terms. It works with **zero keys**: extraction runs fully offline.
@@ -71,6 +71,41 @@ directory (see `.env.example`), `config.toml` in your user config folder, then t
 
 URLs are sent to sources without their query string and fragment, which often carry tokens or
 email addresses. `--full-urls` (or `full_urls = true` in config.toml) sends them whole.
+
+## Verdicts
+
+Each indicator gets one verdict, with the reasons behind it and how many of the sources that
+apply to it answered:
+
+- **malicious** or **suspicious**: the worst rule that matched decides.
+- **no detections**: VirusTotal has seen it, no engine flags it, and no rule matched.
+- **unknown**: anything else, including "no source has seen it". The tool never says "clean".
+
+Rules are plain TOML with no code in them. `triage rules` lists the rules in effect;
+`triage rules --dump > my-rules.toml` gives you the defaults to edit. Pass your file with
+`--rules my-rules.toml` (or set `rules_file` in config.toml): a rule with the same `id`
+replaces a default, `enabled = false` turns one off, new ids are added, and
+`replace_defaults = true` starts from nothing.
+
+Default rules:
+
+| Id | Source | Condition | Verdict |
+|---|---|---|---|
+| `vt_malicious` | virustotal | `malicious_count >= 3` | malicious |
+| `vt_some_detections` | virustotal | `malicious_count >= 1` | suspicious |
+| `vt_suspicious` | virustotal | `suspicious_count >= 2` | suspicious |
+| `urlhaus_listed` | urlhaus | `listed == true` | malicious |
+| `malwarebazaar_listed` | malwarebazaar | `listed == true` | malicious |
+| `abuseipdb_high` | abuseipdb | `confidence >= 75` | malicious |
+| `abuseipdb_medium` | abuseipdb | `confidence >= 25` | suspicious |
+| `abuseipdb_tor` | abuseipdb | `is_tor == true` | suspicious |
+| `young_domain` | rdap then virustotal | `domain_age_days < 30` | suspicious |
+| `greynoise_malicious` | greynoise | `classification == "malicious"` | suspicious |
+| `greynoise_riot` | greynoise | `riot == true` | info |
+| `internetdb_cves` | internetdb | `vuln_count >= 1` | info |
+
+`young_domain` uses RDAP's registration date and falls back to VirusTotal's `creation_date`
+for TLDs without RDAP. "info" rules add context and never change the verdict.
 
 ## Local data
 

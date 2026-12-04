@@ -381,3 +381,16 @@ async def test_internetdb_end_to_end(cache: Cache) -> None:
     assert all(r.from_cache for r in second.values())
     assert second["8.8.8.8"].signal("ports") == [53, 443]
     assert r1.call_count == 1 and r2.call_count == 1
+
+
+def test_default_buckets_follow_source_rates() -> None:
+    from ioc_triage.engine.ratelimit import TokenBucket
+
+    class Slow(FakeSource):
+        rate: ClassVar[RateLimit] = RateLimit(per_minute=4, burst=2)
+
+    runner_ = Runner([])
+    bucket = runner_._bucket_for(Slow(ok()))
+    assert isinstance(bucket, TokenBucket)
+    assert bucket.rate == pytest.approx(4 / 60) and bucket.capacity == 2
+    assert isinstance(runner_._bucket_for(FakeSource(ok())), UnlimitedBucket)

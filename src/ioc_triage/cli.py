@@ -6,9 +6,11 @@ import asyncio
 import codecs
 import json
 import sys
+import uuid
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -27,10 +29,20 @@ from ioc_triage.config_cli import config_app, setup_cmd
 from ioc_triage.engine.cache import Cache
 from ioc_triage.engine.runner import Runner
 from ioc_triage.extract import Allowlist, extract
-from ioc_triage.models import Indicator, SourceResult, SourceStatus
+from ioc_triage.models import (
+    Indicator,
+    ReasonSeverity,
+    Run,
+    SourceResult,
+    SourceStatus,
+    Verdict,
+    VerdictLevel,
+)
 from ioc_triage.sources.base import Source, SourceOptions
 from ioc_triage.sources.registry import build_sources
 from ioc_triage.storage import Database, SchemaTooNewError, default_db_path
+from ioc_triage.verdict import RulesError, RuleSet, load_rules, score_all
+from ioc_triage.verdict.rules import default_rules_text
 
 DEFAULT_COMMAND = "scan"
 # Options the top-level group itself understands; anything else goes to the default command.
@@ -62,7 +74,6 @@ app = typer.Typer(
 )
 
 _INDICATORS = TypeAdapter(list[Indicator])
-_RESULTS = TypeAdapter(list[SourceResult])
 
 
 def _version_callback(value: bool) -> None:
@@ -242,17 +253,34 @@ FullUrlsOpt = Annotated[
 ]
 
 
+RulesOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--rules",
+        help="Verdict rules file merged over the defaults (see `triage rules`).",
+        exists=True,
+        dir_okay=False,
+    ),
+]
+
+
 @app.command("scan")
 def scan_cmd(
     text: TextArg = None,
     file: FileOpt = None,
     as_json: Annotated[
-        bool, typer.Option("--json", help="Print the results as JSON when done.")
+        bool,
+        typer.Option("--json", help="Print the whole run (results and verdicts) as JSON."),
     ] = False,
     allow: AllowOpt = None,
     allowlist_file: AllowlistOpt = None,
     no_derived: NoDerivedOpt = False,
     full_urls: FullUrlsOpt = False,
+    rules_file: RulesOpt = None,
+    quiet: Annotated[
+        bool,
+        typer.Option("--quiet", "-q", help="Don't print each source's answer as it arrives."),
+    ] = False,
     refresh: Annotated[
         bool,
         typer.Option("--refresh", help="Ignore cached answers (fresh answers are still cached)."),
@@ -261,28 +289,58 @@ def scan_cmd(
         bool, typer.Option("--no-cache", help="Neither read nor write the local cache.")
     ] = False,
 ) -> None:
-    """Extract indicators and look each one up in every source that supports it.
+    """Extract indicators, look each one up in every source that supports it, and give one
+    verdict per indicator with its reasons.
 
-    Results print as they arrive. Answers are cached locally, so a repeat scan is instant.
-    Sources without a configured key are skipped; see `triage setup`.
+    Each source's answer prints as it arrives, then the verdict table. Answers are cached
+    locally, so a repeat scan is instant. Sources without a key are skipped; see `triage setup`.
     """
     settings = load_settings()
+    rules = _load_rules_or_fail(rules_file or settings.rules_file)
     if allowlist_file is None:
         allowlist_file = settings.allowlist_file
     indicators = _load_indicators(text, file, allow, allowlist_file, no_derived)
     console = Console(highlight=False)
     options = SourceOptions(full_urls=full_urls or settings.full_urls)
 
+    if not indicators and not as_json:
+        console.print("No indicators found.")
+        return
     with _open_cache(no_cache) as cache:
-        _scan(
-            indicators,
-            cache,
-            keys=settings.keys(),
-            options=options,
-            read_cache=not refresh,
-            as_json=as_json,
-            console=console,
+        live = None if (as_json or quiet) else console
+        results, names = asyncio.run(
+            _scan_async(indicators, cache, settings.keys(), options, not refresh, live)
         )
+    run = _make_run(indicators, results, rules, names)
+
+    if as_json:
+        typer.echo(run.model_dump_json(indent=2))
+        return
+    if live is not None:
+        _print_counts(results, console)
+    _print_verdicts(run, console, names)
+
+
+def _load_rules_or_fail(path: Path | None) -> RuleSet:
+    try:
+        return load_rules(path)
+    except RulesError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--rules") from exc
+
+
+def _make_run(
+    indicators: list[Indicator],
+    results: list[SourceResult],
+    rules: RuleSet,
+    names: dict[str, str],
+) -> Run:
+    return Run(
+        id=uuid.uuid4().hex,
+        created_at=datetime.now(UTC),
+        indicators=indicators,
+        results=results,
+        verdicts=score_all(indicators, results, rules, names),
+    )
 
 
 @contextmanager
@@ -300,24 +358,7 @@ def _open_cache(disabled: bool) -> Iterator[Cache | None]:
         db.close()
 
 
-def _scan(
-    indicators: list[Indicator],
-    cache: Cache | None,
-    *,
-    keys: Mapping[str, str | None],
-    options: SourceOptions,
-    read_cache: bool,
-    as_json: bool,
-    console: Console,
-) -> None:
-    if as_json:
-        results = asyncio.run(_scan_async(indicators, cache, keys, options, read_cache, None))
-        typer.echo(json.dumps(_RESULTS.dump_python(results, mode="json"), indent=2))
-        return
-    if not indicators:
-        console.print("No indicators found.")
-        return
-    results = asyncio.run(_scan_async(indicators, cache, keys, options, read_cache, console))
+def _print_counts(results: list[SourceResult], console: Console) -> None:
     shown = [r for r in results if r.status != SourceStatus.SKIPPED_NO_KEY]
     if not shown:
         return
@@ -330,6 +371,74 @@ def _scan(
     )
 
 
+VERDICT_STYLE: dict[VerdictLevel, str] = {
+    VerdictLevel.MALICIOUS: "bold white on red",
+    VerdictLevel.SUSPICIOUS: "bold black on yellow",
+    VerdictLevel.NO_DETECTIONS: "green",
+    VerdictLevel.UNKNOWN: "dim",
+}
+
+
+def _print_verdicts(run: Run, console: Console, names: Mapping[str, str]) -> None:
+    table = Table(title=f"{len(run.verdicts)} indicator(s)", show_lines=True)
+    table.add_column("Indicator", overflow="fold", ratio=3)
+    table.add_column("Type", style="cyan", no_wrap=True)
+    table.add_column("Verdict", no_wrap=True)
+    table.add_column("Reasons", overflow="fold", ratio=5)
+    table.add_column("Sources", justify="right", no_wrap=True)
+    for verdict in run.verdicts:
+        reasons = Text()
+        for i, reason in enumerate(verdict.reasons):
+            if i:
+                reasons.append("\n")
+            style = "dim" if reason.severity == ReasonSeverity.INFO else ""
+            reasons.append(reason.text, style=style)
+        if not verdict.reasons:
+            reasons.append(_no_reason_text(verdict, run.results, names), style="dim")
+        ind = Text(verdict.indicator.value)
+        if verdict.indicator.derived_from:
+            ind.append(f"\nfrom {verdict.indicator.derived_from}", style="dim")
+        table.add_row(
+            ind,
+            Text(verdict.indicator.type.value),
+            Text(f" {verdict.level.label.upper()} ", style=VERDICT_STYLE[verdict.level]),
+            reasons,
+            Text(str(verdict.coverage)),
+        )
+    console.print(table)
+    tally = Counter(v.level for v in run.verdicts)
+    console.print(
+        Text(
+            ", ".join(f"{tally[level]} {level.label}" for level in VerdictLevel if tally[level]),
+            style="bold",
+        )
+    )
+
+
+def _no_reason_text(verdict: Verdict, results: list[SourceResult], names: Mapping[str, str]) -> str:
+    """Why there is no reason: what answered, and what didn't and why."""
+    mine = [r for r in results if r.indicator.key == verdict.indicator.key]
+    lines: list[str] = []
+    if verdict.level == VerdictLevel.NO_DETECTIONS:
+        lines.append("seen by VirusTotal with no detections; no rule matched")
+    elif verdict.coverage.answered:
+        lines.append("no rule matched")
+    for r in mine:
+        if r.status in (SourceStatus.OK, SourceStatus.NOT_FOUND, SourceStatus.SKIPPED_NO_KEY):
+            continue
+        detail = r.summary or r.error or r.status.value
+        name = names.get(r.source, r.source)
+        lines.append(detail if detail.startswith(name) else f"{name}: {detail}")
+    skipped = [
+        names.get(r.source, r.source) for r in mine if r.status == SourceStatus.SKIPPED_NO_KEY
+    ]
+    if skipped:
+        lines.append(f"no API key for {', '.join(skipped)}")
+    if not mine:
+        lines.append("no source checks this indicator type")
+    return "\n".join(lines) or "no source answered"
+
+
 async def _scan_async(
     indicators: list[Indicator],
     cache: Cache | None,
@@ -337,14 +446,16 @@ async def _scan_async(
     options: SourceOptions,
     read_cache: bool,
     console: Console | None,
-) -> list[SourceResult]:
-    """Run the lookups. With a console, print a header and each result as it arrives.
-    Sources skipped for want of a key are named in the header, not printed per indicator."""
+) -> tuple[list[SourceResult], dict[str, str]]:
+    """Run the lookups; return the results and each source's display name. With a console,
+    print a header and each result as it arrives. Sources skipped for want of a key are named
+    in the header, not printed per indicator."""
     async with _http_client() as client:
         sources = build_sources(client, keys, options=options)
+        names = {s.name: s.display_name for s in sources}
         runner = Runner(sources, cache, read_cache=read_cache)
         if console is None:
-            return await runner.collect(indicators)
+            return await runner.collect(indicators), names
 
         def applies(src: Source) -> bool:
             return any(src.supports_indicator(i) for i in indicators)
@@ -371,7 +482,7 @@ async def _scan_async(
             kinds = ", ".join(f"{n} {kind}" for kind, n in sorted(uncovered.items()))
             console.print(Text(f"No source for these yet: {kinds}", style="dim"))
         if total == 0:
-            return await runner.collect(indicators)
+            return await runner.collect(indicators), names
 
         covered = [i for i in indicators if any(s.supports_indicator(i) for s in active)]
         ind_width = min(45, max(len(i.value) for i in covered))
@@ -391,7 +502,46 @@ async def _scan_async(
                     continue
                 progress.console.print(_result_row(result, ind_width))
                 progress.advance(task)
-        return results
+        return results, names
+
+
+@app.command("rules")
+def rules_cmd(
+    rules_file: RulesOpt = None,
+    dump: Annotated[
+        bool, typer.Option("--dump", help="Print the default rules file, to copy and edit.")
+    ] = False,
+) -> None:
+    """List the verdict rules in effect (the defaults merged with --rules or rules_file)."""
+    if dump:
+        typer.echo(default_rules_text(), nl=False)
+        return
+    path = rules_file or load_settings().rules_file
+    ruleset = _load_rules_or_fail(path)
+    console = Console(highlight=False)
+    table = Table(title="Verdict rules" + (f" (defaults + {path})" if path else " (defaults)"))
+    table.add_column("Id", style="cyan", no_wrap=True)
+    table.add_column("Source", no_wrap=True)
+    table.add_column("Condition")
+    table.add_column("Verdict", no_wrap=True)
+    for rule in ruleset.rules:
+        value = json.dumps(rule.value)
+        style = "" if rule.enabled else "dim strike"
+        table.add_row(
+            Text(rule.id, style=style),
+            Text(" then ".join(rule.source), style=style),
+            Text(f"{rule.signal} {rule.op} {value}", style=style),
+            Text(rule.verdict.value if rule.enabled else "off", style=style),
+        )
+    console.print(table)
+    nd = ruleset.no_detections
+    console.print(
+        Text(
+            f"no detections: seen by {', '.join(nd.require_sources) or '(nothing)'} with at most "
+            f"{nd.max_flags} flag(s) and at least {nd.min_engines} engine(s), and no rule matched."
+            " Otherwise unknown."
+        )
+    )
 
 
 app.add_typer(config_app, name="config")

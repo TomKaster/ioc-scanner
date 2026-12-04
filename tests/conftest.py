@@ -118,3 +118,13 @@ def cache(tmp_path: Path) -> Any:
     db = Database(tmp_path / "cache.sqlite3")
     yield Cache(db)
     db.close()
+
+
+@pytest.fixture
+def no_rate_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """End-to-end CLI tests: give every source an unlimited bucket so a 4/min source
+    (VirusTotal) doesn't make the test wait in real time."""
+    from ioc_triage.engine.ratelimit import UnlimitedBucket
+    from ioc_triage.engine.runner import Runner
+
+    monkeypatch.setattr(Runner, "_bucket_for", lambda self, source: UnlimitedBucket())
