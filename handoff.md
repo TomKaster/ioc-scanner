@@ -8,7 +8,7 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
 ### What M0/M1 built
-- **M0:** `pyproject.toml` (hatchling, src layout, version from `src/ioc_triage/__init__.py`, scripts `triage` and `triage-gui`, extras `gui` and `keyring`, a `dev` dependency group, ruff/pytest/mypy config), `uv.lock`, MIT `LICENSE`, `.gitignore` (ignores `.env*` except `.env.example`), `.env.example`, a README stub, and `.github/workflows/ci.yml` (Linux and Windows × Python 3.11 to 3.13, plus macOS on 3.13 only, because macOS runners queue for a long time and cost about 10× the Actions minutes on a private repo; a newer push cancels a superseded run. Steps: `uv sync --locked`, ruff, format check, mypy, pytest, `triage --version`). CI passes on GitHub. Its actions are `actions/checkout@v7` and `astral-sh/setup-uv@v10.4.2`, both on Node 24.
+- **M0:** `pyproject.toml` (hatchling, src layout, version from `src/ioc_triage/__init__.py`, scripts `triage` and `triage-gui`, extras `gui` and `keyring`, a `dev` dependency group, ruff/pytest/mypy config), `uv.lock`, MIT `LICENSE`, `.gitignore` (ignores `.env*` except `.env.example`), `.env.example`, a README stub, and `.github/workflows/ci.yml` (Linux and Windows × Python 3.11 to 3.13, plus macOS on 3.13 only, because macOS runners queue for a long time and cost about 10× the Actions minutes on a private repo; a newer push cancels a superseded run. Steps: `uv sync --locked`, ruff, format check, mypy, pytest, `triage --version`). CI passes on GitHub. Its actions are `actions/checkout@v7` and `astral-sh/setup-uv@v10.4.2`, both on Node 24. If a macOS job fails after 15 minutes with "The job was not acquired by Runner", that is GitHub's macOS runner shortage, not a test failure; re-run it with `gh run rerun <id> --failed`.
 - `triage-gui` is a stub (`gui/app.py`): it says the `[gui]` extra is needed, or that the GUI arrives in M8, and exits 1.
 - **M1:** `models.py` (`IndicatorType`, a frozen `Indicator` with `type`/`value`/`original`/`derived_from`), and `extract/`:
   - `refang.py`: `hxxp(s)`, `fxp`, `[.]`/`(.)`/`{.}`, `[dot]`, `[@]`/`[at]`, `[:]`, `[://]`, `[/]`, `\.`. `refang_with_map` maps every output character back to the original, so `original` is the text exactly as written.
@@ -36,6 +36,13 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 - The API facts table was checked against the vendors' docs on 2026-12-04. Re-check a source's docs before building its plugin if anything looks off. Facts marked "from memory" (VirusTotal upload endpoints) **must be verified before M7**.
 - Work milestone by milestone. Each one ends with something runnable and with tests passing.
 - **Git:** the remote is `origin` = https://github.com/TomKaster/ioc-triage, default branch `main`. **Once the user approves a milestone, commit it and push it to `origin/main`.** Don't push before that approval. The repo uses standard **SHA-1** object IDs. It was first created as SHA-256, but `actions/checkout` can't check out SHA-256 repos (actions/checkout#1843), so on 2026-12-04 it was deleted and recreated as SHA-1. Don't switch to SHA-256.
+- **Keep this file current.** Every milestone commit must include an updated `handoff.md`. In it:
+  - Update the **Status** section: what the milestone built, test count and lint state, and the next step.
+  - Add the decisions made while building the milestone.
+  - Refresh the "Last updated" date.
+  - Correct anything that is now stale.
+
+  A milestone isn't ready for the user's approval until this file matches the code. The same applies to other commits that change something recorded here, such as CI or the repo setup.
 
 ## Done criteria for M0 and M1
 - **M0:**
