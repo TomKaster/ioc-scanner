@@ -3,7 +3,7 @@
 _Last updated: 2026-12-04. This file is the source of truth for new sessions. Read all of it before writing code._
 
 ## Status
-- **M0 and M1 are done (2026-12-04).** `uv run pytest` passes (186 tests); `ruff check`, `ruff format --check` and `mypy` are clean. Nothing is committed yet: `git init -b main` was run, but every file is still untracked.
+- **M0 and M1 are done (2026-12-04).** `uv run pytest` passes (186 tests); `ruff check`, `ruff format --check` and `mypy` are clean. M0 and M1 are committed on `main` (`652adcc`). There is no remote yet, so nothing is pushed.
 - **Next step: M2** (engine and first source): the rest of the models, the SQLite cache, the token bucket and the runner, with InternetDB as the first source. See section 4.
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
