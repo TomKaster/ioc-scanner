@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import respx
@@ -245,3 +246,65 @@ def test_count_line_order_is_fixed(scan_env: respx.MockRouter) -> None:
     for _ in range(2):
         result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
         assert "5 result(s): 2 found, 3 not seen;" in result.output
+
+
+def test_format_md_to_stdout(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["--format", "md", SCAN_TEXT])
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith("**IOC triage:")
+    assert "`8.8.8[.]8`" in result.output
+    # Progress lines and the console table are not mixed into the export.
+    assert "result(s):" not in result.output
+
+
+def test_format_no_defang(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["--format", "txt", "--no-defang", SCAN_TEXT])
+    assert result.exit_code == 0, result.output
+    assert "8.8.8.8" in result.output and "[.]" not in result.output
+
+
+def test_format_is_case_insensitive(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["--format", "CSV", SCAN_TEXT])
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith("indicator,type,")
+
+
+def test_bad_format(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["--format", "xml", SCAN_TEXT])
+    assert result.exit_code != 0
+    assert "xml" in result.output
+
+
+def test_json_and_format_conflict(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["--json", "--format", "md", SCAN_TEXT])
+    assert result.exit_code != 0
+    assert "disagree" in result.output
+
+
+@pytest.mark.parametrize(
+    ("name", "check"),
+    [
+        ("out.md", lambda text: text.startswith("**IOC triage:")),
+        ("out.txt", lambda text: text.startswith("IOC triage:")),
+        ("out.csv", lambda text: text.startswith("﻿indicator,type,")),
+        ("out.json", lambda text: "verdicts" in json.loads(text.lstrip("﻿"))),
+        ("out.ticket", lambda text: text.startswith("**IOC triage:")),
+    ],
+)
+def test_output_format_from_suffix(
+    scan_env: respx.MockRouter, tmp_path: Path, name: str, check: Any
+) -> None:
+    path = tmp_path / name
+    result = runner.invoke(app, ["-o", str(path), SCAN_TEXT], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    assert "Wrote" in result.output
+    # The table still prints when writing to a file.
+    assert "Verdict" in result.output or "verdict" in result.output
+    assert check(path.read_bytes().decode("utf-8"))
+
+
+def test_output_format_flag_beats_suffix(scan_env: respx.MockRouter, tmp_path: Path) -> None:
+    path = tmp_path / "out.txt"
+    result = runner.invoke(app, ["-o", str(path), "--format", "csv", SCAN_TEXT])
+    assert result.exit_code == 0, result.output
+    assert path.read_text(encoding="utf-8").startswith("indicator,")

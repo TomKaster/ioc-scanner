@@ -4,8 +4,8 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 
 ## Status
 - **M0, M1 and M2 are done (2026-12-04)**, committed and pushed to https://github.com/TomKaster/ioc-triage (private; it replaced the earlier `IOC-Scanner` repo); CI passes.
-- **M3 to M7 are being built in one go (the user asked for that on 2026-12-04).** Each milestone is committed **locally** once its tests pass and is **not pushed**; the user approves the batch at the end, then all of it is pushed. **M3, M4 and M5 are committed locally.** `uv run pytest` passes (436 tests, also with `-W error`); ruff and mypy are clean.
-- **Next step:** M6 (export), then M7. See section 4.
+- **M3 to M7 are being built in one go (the user asked for that on 2026-12-04).** Each milestone is committed **locally** once its tests pass and is **not pushed**; the user approves the batch at the end, then all of it is pushed. **M3, M4, M5 and M6 are committed locally.** `uv run pytest` passes (471 tests, also with `-W error`); ruff and mypy are clean.
+- **Next step:** M7 (local files: `--hash-file`, opt-in `--upload`). See section 4.
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
 ### What M0/M1 built
@@ -44,6 +44,18 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 - **CLI scan:** reads settings (keys, allowlist file, `full_urls`) and has `--full-urls`. Sources without a key are named once in the header ("Skipped (no API key): VirusTotal. Run `triage setup`") instead of one row per indicator; they are still in `--json`.
 - **Tests (now 331):** `test_config.py` (layering, origins, masking, every command), `test_sources_virustotal.py`. `conftest.py` is now hermetic: each test runs in an empty temp dir with no key env vars, a non-existent config path, a temp DB and an in-memory `FakeKeyring`; a shared `cache` fixture. VT fixtures in `tests/fixtures/virustotal/` are **hand-built from the documented shapes** (recording needs a real key); its README says so.
 - **Dependencies:** `pydantic-settings>=2.4` (brings `python-dotenv`); `keyring` joins the dev group.
+
+### What M6 built
+- **`export/`:** `common.py` (`defang`, `defang_url`, `defang_derived`, `Row` with `links()`, `notes()`, `queried_as()`; `rows`, `tally`, `timestamp`), `markdown.py`, `text.py`, `csv_.py`, `json_.py`; `export.render(run, fmt, names, defang=None)`, `FORMATS`, `DEFANG_BY_DEFAULT = {md, txt}`.
+- **Markdown:** summary line ("IOC triage: 1 malicious, 2 unknown (3 indicator(s), date UTC)"), a five-column table (Indicator, Type, Verdict, Top reason, Sources), then a Details section per indicator: derived-from, "queried as stripped URL", reasons ("(info)" prefix), notes (errors, quota, "no API key for ..."), and links to each source's page that answered. A row with no reason shows its first note in the table. Cells escape `|` and backslashes; indicators are in inline code. Output is pure ASCII (the link separator is ", ", since "·" broke on the Windows console).
+- **CSV:** columns indicator, type, as_written, derived_from, verdict, reasons, notes, sources_answered, sources_applicable, links. Formula-injection guard: a leading `'` on cells starting with `= + - @`, tab or CR. Raw values unless `--defang`.
+- **JSON:** `Run.model_dump_json(indent=2)`; `--json` is `--format json`.
+- **CLI:** `scan --format md|txt|csv|json` prints only the export to stdout (no live rows or table); `-o FILE` writes it (format from `--format`, else the extension, else md), and the table still prints. `--defang/--no-defang` overrides the per-format default. `--json` with a different `--format` is an error. Files are UTF-8; `.csv` gets a BOM (`utf-8-sig`) for Excel. Stdout falls back to `errors="replace"` on consoles whose code page can't encode the text.
+- **Tests (now 471):** `test_export.py` (defang per type and refang round-trip, md/txt/csv/json content, cell escaping, formula injection, empty run) and CLI tests in `test_cli.py` (stdout formats, suffix inference, flag beats suffix, conflicts, bad format).
+
+### Decisions made while building M6 (no need to revisit unless the user asks)
+- **Defang hashes never; IPv6 defangs only its first colon** (`2001[:]db8::1`); emails become `user[@]domain[.]tld`. Links to source pages (virustotal.com etc.) are left live, since they point at the vendors, not the indicator.
+- **CSV and JSON are not defanged by default** (they feed tools). `--defang` on csv defangs the indicator and derived_from columns; `as_written` stays as the alert had it. JSON is never defanged (it is the raw run).
 
 ### What M5 built
 - **`models.py`:** `VerdictLevel` (malicious, suspicious, no_detections, unknown; `.label` gives "no detections"), `ReasonSeverity` (malicious, suspicious, **info**), `Reason`, `Coverage(answered, applicable)` (prints "2/3"), `Verdict`, `Run(id, created_at, indicators, results, verdicts)`.

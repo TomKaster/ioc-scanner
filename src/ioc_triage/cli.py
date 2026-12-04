@@ -28,6 +28,8 @@ from ioc_triage.config import load_settings
 from ioc_triage.config_cli import config_app, setup_cmd
 from ioc_triage.engine.cache import Cache
 from ioc_triage.engine.runner import Runner
+from ioc_triage.export import FORMATS as EXPORT_FORMATS
+from ioc_triage.export import render as render_export
 from ioc_triage.extract import Allowlist, extract
 from ioc_triage.models import (
     Indicator,
@@ -270,8 +272,36 @@ def scan_cmd(
     file: FileOpt = None,
     as_json: Annotated[
         bool,
-        typer.Option("--json", help="Print the whole run (results and verdicts) as JSON."),
+        typer.Option("--json", help="Same as --format json."),
     ] = False,
+    fmt: Annotated[
+        str | None,
+        typer.Option(
+            "--format",
+            help="md (ticket-ready Markdown), txt, csv or json. Printed instead of the table, "
+            "or written to --output.",
+            case_sensitive=False,
+        ),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Write the export to this file (format from --format or the file extension; "
+            "default md). The table still prints.",
+            dir_okay=False,
+        ),
+    ] = None,
+    defang_opt: Annotated[
+        bool | None,
+        typer.Option(
+            "--defang/--no-defang",
+            help="Defang indicators in the export (default: on for md and txt, off for csv "
+            "and json).",
+            show_default=False,
+        ),
+    ] = None,
     allow: AllowOpt = None,
     allowlist_file: AllowlistOpt = None,
     no_derived: NoDerivedOpt = False,
@@ -295,6 +325,8 @@ def scan_cmd(
     Each source's answer prints as it arrives, then the verdict table. Answers are cached
     locally, so a repeat scan is instant. Sources without a key are skipped; see `triage setup`.
     """
+    export_fmt = _export_format(fmt, as_json, output)
+    to_stdout = export_fmt is not None and output is None
     settings = load_settings()
     rules = _load_rules_or_fail(rules_file or settings.rules_file)
     if allowlist_file is None:
@@ -303,22 +335,66 @@ def scan_cmd(
     console = Console(highlight=False)
     options = SourceOptions(full_urls=full_urls or settings.full_urls)
 
-    if not indicators and not as_json:
+    if not indicators and not to_stdout:
         console.print("No indicators found.")
-        return
+        if output is None:
+            return
     with _open_cache(no_cache) as cache:
-        live = None if (as_json or quiet) else console
+        live = None if (to_stdout or quiet) else console
         results, names = asyncio.run(
             _scan_async(indicators, cache, settings.keys(), options, not refresh, live)
         )
     run = _make_run(indicators, results, rules, names)
 
-    if as_json:
-        typer.echo(run.model_dump_json(indent=2))
+    if to_stdout:
+        assert export_fmt is not None
+        _emit(render_export(run, export_fmt, names, defang=defang_opt))
         return
     if live is not None:
         _print_counts(results, console)
-    _print_verdicts(run, console, names)
+    if indicators:
+        _print_verdicts(run, console, names)
+    if output is not None and export_fmt is not None:
+        _write_export(output, render_export(run, export_fmt, names, defang=defang_opt))
+        console.print(Text(f"Wrote {export_fmt} to {output}", style="bold"))
+
+
+def _export_format(fmt: str | None, as_json: bool, output: Path | None) -> str | None:
+    """The export format, or None for the plain console table."""
+    if as_json:
+        if fmt not in (None, "json"):
+            raise typer.BadParameter("--json and --format disagree", param_hint="--format")
+        fmt = "json"
+    if fmt is None and output is not None:
+        fmt = _SUFFIX_FORMATS.get(output.suffix.lower(), "md")
+    if fmt is not None:
+        fmt = fmt.lower()
+        if fmt not in EXPORT_FORMATS:
+            choices = ", ".join(EXPORT_FORMATS)
+            raise typer.BadParameter(f"{fmt!r} is not one of {choices}", param_hint="--format")
+    return fmt
+
+
+_SUFFIX_FORMATS = {".md": "md", ".markdown": "md", ".txt": "txt", ".csv": "csv", ".json": "json"}
+
+
+def _write_export(path: Path, content: str) -> None:
+    try:
+        # utf-8-sig for CSV so Excel reads non-ASCII correctly; plain UTF-8 otherwise.
+        encoding = "utf-8-sig" if path.suffix.lower() == ".csv" else "utf-8"
+        path.write_text(content, encoding=encoding, newline="")
+    except OSError as exc:
+        raise typer.BadParameter(f"Cannot write {path}: {exc.strerror}") from exc
+
+
+def _emit(content: str) -> None:
+    """Print export text even on a console code page that can't encode all of it."""
+    try:
+        sys.stdout.write(content)
+    except UnicodeEncodeError:
+        encoding = sys.stdout.encoding or "ascii"
+        sys.stdout.write(content.encode(encoding, errors="replace").decode(encoding))
+    sys.stdout.flush()
 
 
 def _load_rules_or_fail(path: Path | None) -> RuleSet:

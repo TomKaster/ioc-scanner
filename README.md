@@ -4,8 +4,8 @@ Paste an alert, email headers or a log snippet; get every indicator (hashes, IPs
 URLs, emails) extracted and, in later milestones, checked against several free threat-intel
 sources at once, with one verdict per indicator, ready to paste into a ticket.
 
-> **Status: pre-alpha.** Indicator extraction, key management, lookups in seven sources and
-> verdicts work today. Exports, local file hashing and the desktop GUI are still being built.
+> **Status: pre-alpha.** Indicator extraction, key management, lookups in seven sources,
+> verdicts and exports work today. Local file hashing and the desktop GUI are still being built.
 
 - A personal, open-source tool. **Bring your own free API keys**; you are responsible for
   following each source's terms. It works with **zero keys**: extraction runs fully offline.
@@ -47,6 +47,27 @@ triage -f alert.txt --no-cache    # don't read or write the local cache
 ```
 
 To scan text that is exactly a subcommand's name, write `triage scan extract`.
+
+### Export
+
+```sh
+triage -f alert.txt --format md            # ticket-ready Markdown on stdout
+triage -f alert.txt -o ticket.md           # write it to a file; the table still prints
+triage -f alert.txt -o iocs.csv            # format from the extension: .md .txt .csv .json
+triage -f alert.txt --format txt --no-defang
+```
+
+- **md:** a summary line, a table (indicator, type, verdict, top reason, sources answered),
+  then each indicator's reasons, notes and links to every source's page.
+- **txt:** the same for places that don't render Markdown.
+- **csv:** one row per indicator for spreadsheets and SIEM imports. Cells a spreadsheet would
+  run as a formula get a leading `'`. Written with a BOM so Excel reads it as UTF-8.
+- **json:** the whole run, including every source's raw answer (`--json` is the same).
+
+md and txt **defang** indicators by default (`hxxps://evil[.]com`, `8.8.8[.]8`) so tickets and
+chat don't turn them into live links; `--no-defang` turns that off. csv keeps raw values unless
+you pass `--defang`; json is always the raw run. `triage` refangs its own output, so an export
+can be scanned again.
 
 Extraction refangs common defanging (`hxxp`, `[.]`, `(.)`, `(dot)`, `[@]`, `[at]`, `[:]`),
 validates domains against the Public Suffix List (bundled snapshot, no network), drops
