@@ -20,7 +20,7 @@ VT = "https://www.virustotal.com/api/v3"
 CONTENT = b"a local sample, never seen before"
 SHA256 = hashlib.sha256(CONTENT).hexdigest()
 # CI forces colour, and Rich styles option names inside error panels.
-ANSI = re.compile(r"\[[0-9;]*m")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def plain(text: str) -> str:
