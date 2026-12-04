@@ -3,8 +3,8 @@
 _Last updated: 2026-12-04. This file is the source of truth for new sessions. Read all of it before writing code._
 
 ## Status
-- **M0 and M1 are done (2026-12-04).** `uv run pytest` passes (186 tests); `ruff check`, `ruff format --check` and `mypy` are clean. M0 and M1 are committed on `main` and pushed to https://github.com/TomKaster/ioc-triage (private; it replaced the earlier `IOC-Scanner` repo).
-- **Next step: M2** (engine and first source): the rest of the models, the SQLite cache, the token bucket and the runner, with InternetDB as the first source. See section 4.
+- **M0, M1 and M2 are done (2026-12-04).** `uv run pytest` passes (276 tests, also with `-W error`); `ruff check`, `ruff format --check` and `mypy` are clean. Each milestone is committed on `main` and pushed to https://github.com/TomKaster/ioc-triage (private; it replaced the earlier `IOC-Scanner` repo).
+- **Next step: M3** (VirusTotal and config): settings from env, `.env`, TOML and keyring; `triage config show`/`set-key`; `triage setup`; the VT plugin with the daily quota and 429 handling by `error.code`. See section 4. The engine pieces M3 needs already exist: `RateLimit.per_day` plus the SQLite quota counter, `QuotaExhausted`, `Cache.mark_quota_exhausted`, and `build_sources(client, keys)` keyed by `key_setting` (the CLI passes `{}` until M3).
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
 ### What M0/M1 built
@@ -19,14 +19,36 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
     - Domains are IDNA-encoded and must have a registrable domain under an ICANN suffix in tldextract's bundled snapshot. `suffix_list_urls=()` and `cache_dir=None` mean no network access and no cache writes.
     - Derived indicators come after direct ones, and a direct indicator wins a dedupe. The first `original` is kept.
 - **CLI:** `triage extract TEXT | -f FILE | -f - | stdin`, with `--json`, `--allow/-a` (repeatable: domain suffix, IP or CIDR), `--allowlist FILE` and `--no-derived`. Files with a UTF-16 BOM (what PowerShell `>` writes) are decoded. `--json` uses `ensure_ascii` so it is safe on any Windows code page. Table cells are `rich.text.Text`, so `[at]` is not read as Rich markup.
-- **Tests:** `tests/conftest.py` blocks every socket connection in all tests (autouse). Also `test_refang.py`, `test_extract.py` and `test_cli.py`.
+- **Tests:** `tests/conftest.py` blocks every socket connection in all tests (autouse); since M2 it lets through literal loopback addresses only (see the M2 decisions). Also `test_refang.py`, `test_extract.py` and `test_cli.py`.
+
+### What M2 built
+- **`models.py`:** `SourceStatus` (ok, not_found, skipped_no_key, unsupported, rate_limited, quota_exhausted, error), frozen `Signal(source, name, value)` where `value` is bool/int/float/str/list[int]/list[str], and `SourceResult` (plan fields plus a `signal(name)` helper). `Reason`, `Verdict` and `Run` are left for M5, where they are first used.
+- **`sources/base.py`:** the `Source` ABC as planned, plus `display_name`, `concurrency` (workers per source, default 4), `link(ind)`, `not_found_result(ind)` and a `_get_json` helper. `RawResponse(status_code, data)` is what `fetch` returns and what the cache stores. Typed errors: `AuthError`, `NotFound` (carries the raw 404 body), `RateLimited(retry_after)`, `QuotaExhausted`, `Transient`, `BadInput`. `raise_for_status` maps 401/403, 404, 429 (with `Retry-After` in seconds or as an HTTP date), 5xx, other 4xx, and a 2xx body that isn't JSON (Transient). Timeouts and connection errors are Transient.
+- **`sources/registry.py`:** `BUILTIN_SOURCES`, entry-point group `ioc_triage.sources` (a broken plugin, a non-`Source` object or a name clash is logged and skipped; built-ins win), `available_sources()` and `build_sources(client, keys)`.
+- **`sources/internetdb.py`:** IPv4 and IPv6 (IPv6 checked live: it works). Signals `port_count`, `ports` (sorted, deduped), `vuln_count`, `vulns`, `tags`, `hostnames`, `cpes`. One-line summary; link to `https://www.shodan.io/host/{ip}`. Rate 60/min with a burst of 3 (no published limit). TTL: hit 7 days, not_found 1 day.
+- **`storage.py`:** `Database` holds one `sqlite3` connection (autocommit, explicit `BEGIN`, `check_same_thread=False` behind an `RLock`), WAL, `busy_timeout`. `schema_version` holds one row; `MIGRATIONS` is an append-only tuple, each applied in its own `BEGIN IMMEDIATE` transaction and re-checked inside it, so two processes can open a new DB at once. A DB from a newer version raises `SchemaTooNewError`. Migration 1 creates `cache` and `quota`. Default path: `platformdirs.user_data_dir("ioc-triage", appauthor=False)/ioc-triage.sqlite3` (on this machine `%LOCALAPPDATA%\ioc-triage\ioc-triage.sqlite3`); `IOC_TRIAGE_DB` overrides it.
+- **`engine/cache.py`:** async `Cache` (SQLite work in `asyncio.to_thread`) with an injectable clock. Stores the `RawResponse`, not the parsed result, so a hit is parsed again. Only ok and not_found are cacheable (`put` raises otherwise). Timestamps are fixed-width UTC ISO text, so SQL string comparison is time comparison. An unreadable row is a miss. Quota: `try_consume_quota(source, limit)` is an atomic `BEGIN IMMEDIATE` read-and-increment per UTC day, plus `quota_used` and `mark_quota_exhausted`.
+- **`engine/ratelimit.py`:** `TokenBucket(rate, capacity)` and `TokenBucket.per_minute(n, burst)` with injectable clock and sleep. Waiters are served in order (the lock is held while waiting). `block_for(seconds)` pauses the bucket for `Retry-After` and restarts it empty. `UnlimitedBucket` for sources with no per-minute limit. `backoff_delay(attempt)`: exponential with equal jitter, base 1 s, cap 30 s.
+- **`engine/runner.py`:** `Runner(sources, cache, read_cache=True, max_retries=3, ...)`. `run(indicators)` is an async iterator yielding one `SourceResult` per (indicator, supporting source) pair in completion order; `collect()` and `Runner.plan()` (the count) are helpers. Per source: one ordered queue (direct indicators, then derived) and `concurrency` workers. Per lookup: cache, bucket, daily quota, fetch, parse, store. Retries: Transient up to `max_retries` with backoff; RateLimited waits `Retry-After` (or backoff) by pausing that source's bucket, and gives up as `rate_limited` if the wait is over 120 s or retries run out. `AuthError` and `QuotaExhausted` stop the source: the rest of its lookups get `error`/`quota_exhausted` with no requests. `BadInput` is an error with no retry. A parser exception becomes an `error` result; the iterator never raises. Closing the iterator early cancels the workers.
+- **CLI:** `triage scan TEXT | -f FILE | stdin` with `--json`, `--allow`, `--allowlist`, `--no-derived`, `--refresh` (skip cache reads, still write) and `--no-cache` (no DB at all). It prints a header (indicators, lookups, sources, and indicator types no source covers yet), then one line per result as it arrives under a transient progress bar, then a count line with how many came from the cache. **Routing:** `DefaultCommandGroup` (a `TyperGroup` subclass) puts `scan` in front when the first argument is neither a subcommand nor `--help`/`--version`/`-V`, so `triage "text"` and `triage -f file` work and `triage` alone still shows help. `extract` now shares its options with `scan`.
+- **Tests (90 new):** `test_cache.py` (storage, migrations, rollback, newer schema, TTL expiry with a fake clock, quota across connections and UTC midnight), `test_ratelimit.py` (fake clock), `test_runner.py` (scripted fake sources: streaming, ordering, retries, auth/quota stop, cache, re-parse, plus InternetDB end to end with respx), `test_sources_internetdb.py` (fixtures and respx), `test_sources_base.py` (Retry-After, plugin loading, the network guard), and scan tests in `test_cli.py`. Fixtures in `tests/fixtures/internetdb/` were recorded live on 2026-12-04 (8.8.8.8, 185.199.108.153, 2001:4860:4860::8888, and a 404). No recorded IP had CVEs, so the vulns test uses a hand-built body with the same shape.
+- **Dependencies added:** `httpx>=0.27`, `platformdirs>=4`.
+
+### Decisions made while building M2 (no need to revisit unless the user asks)
+- **CLI routing:** a bare first argument that isn't a subcommand name goes to `scan`. Text that is exactly a subcommand name (`extract`, `scan`) needs `triage scan extract`. `triage` with no arguments still shows help, so piping into a bare `triage` shows help; use `triage scan` or `triage -f -` for stdin.
+- **Network guard on Windows:** asyncio's Proactor loop builds its self-pipe with `socket.socketpair()`, which connects to 127.0.0.1, so the guard now allows literal loopback addresses. DNS (`getaddrinfo`) and `create_connection` stay blocked, and `test_network_still_blocked` checks that.
+- **Unsupported pairs yield nothing.** The `unsupported` status exists but the runner doesn't emit one per (indicator, source) pair the source can't handle; the CLI instead lists indicator types no source covers. Sources without a key yield `skipped_no_key` per indicator.
+- **InternetDB:** IPv6 is supported. TTL for not_found is 1 day (hit 7 days, matching the weekly update).
+- **Cache hits re-parse the stored raw JSON**, and a cached body the parser can't read is fetched again.
+- **Quota is counted per HTTP request** (retries count) and only when a cache is in use; `--no-cache` runs have no quota counter. Revisit in M3 if VT needs it with `--no-cache`.
+- **Keys:** the CLI passes no keys yet; M3 wires config into `build_sources`.
 
 ### Decisions made while building M1 (no need to revisit unless the user asks)
 - **Filename-like TLDs:** real TLDs that are also file extensions are listed in `FILENAME_LIKE_TLDS` (`zip`, `mov`, `py`, `sh`, `md`, `rs`, `pl`, `app`, `one`, ...). A bare match such as `invoice.zip` is dropped unless it was defanged (`evil[.]zip`) or is a URL host or email domain.
 - Hashes made of one repeated character (`000…0`) are dropped. Hex runs inside longer alphanumeric runs are never split into hashes.
 - Email values are lowercased whole, including the local part.
 - The allowlist also accepts IPs and CIDRs. A URL or email whose host or domain is allowlisted is dropped together with its derived indicator.
-- For M2: the plan wants a bare `triage "text"` to run lookups, while `extract` is a subcommand. The Typer app uses `no_args_is_help` and a callback, so M2 needs a default command (for example `triage scan` plus routing of a bare argument) that doesn't clash with subcommand names.
+- The bare `triage "text"` routing that M2 needed is solved; see the M2 decisions.
 
 ## Ground rules for new sessions
 - Follow the plan below. Don't reopen decisions in section 5 unless the user asks.
@@ -44,7 +66,7 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 
   A milestone isn't ready for the user's approval until this file matches the code. The same applies to other commits that change something recorded here, such as CI or the repo setup.
 
-## Done criteria for M0 and M1
+## Done criteria for M0, M1 and M2
 - **M0:**
   - `pyproject.toml` (hatchling, src layout, Python >=3.11, entry points `triage` and `triage-gui`, extras `gui` and `keyring`), MIT LICENSE, `.gitignore`, `.env.example`, a README stub, ruff and pytest config.
   - GitHub Actions matrix: Windows, macOS and Linux × Python 3.11 to 3.13.
@@ -56,6 +78,12 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
   - Email domains and URL hosts become derived indicators. URLs keep their full form in `value`; query and fragment are stripped only when sent to a source (decision 5).
   - `triage extract "text"`, `triage extract -f file`, and a `--json` flag.
   - A thorough test corpus: defanged forms, filenames that look like domains, `1.2.3.4.5`, IPv6, hashes inside longer hex strings, trailing punctuation, deduplication.
+- **M2:**
+  - `SourceResult`, `Signal` and `SourceStatus` models; the `Source` base class, typed errors and the registry with entry-point plugins.
+  - SQLite cache (WAL, TTLs, platformdirs location, `schema_version` and migrations) and the SQLite daily quota counter.
+  - Async token bucket and backoff; the runner streams results and owns retries.
+  - InternetDB source with respx tests from recorded fixtures.
+  - Runnable: `uv run triage "<sample text>"` shows live per-source results, and a second run is served from the cache (checked live on 2026-12-04: 4 lookups, then 4 from cache).
 
 ---
 

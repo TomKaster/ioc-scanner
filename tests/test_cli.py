@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
+import respx
 from typer.testing import CliRunner
 
 from ioc_triage import __version__
@@ -122,3 +125,105 @@ def test_decode_input() -> None:
     assert decode_input(b"\xef\xbb\xbfabc") == "abc"
     assert decode_input("abc".encode("utf-16-be").join([b"\xfe\xff", b""])) == "abc"
     assert decode_input(b"bad \xff byte") == "bad � byte"
+
+
+# --- scan (M2) --------------------------------------------------------------------------------
+
+FIXTURES = Path(__file__).parent / "fixtures" / "internetdb"
+SCAN_TEXT = "seen 8.8.8[.]8 and 45.33.32.157, domain evil[.]example[.]com"
+
+
+@pytest.fixture
+def scan_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[respx.MockRouter]:
+    monkeypatch.setenv("IOC_TRIAGE_DB", str(tmp_path / "cache.sqlite3"))
+    hit = json.loads((FIXTURES / "8.8.8.8.json").read_text(encoding="utf-8"))
+    miss = json.loads((FIXTURES / "not_found.json").read_text(encoding="utf-8"))
+    with respx.mock(assert_all_called=False) as router:
+        router.get("https://internetdb.shodan.io/8.8.8.8").respond(200, json=hit)
+        router.get("https://internetdb.shodan.io/45.33.32.157").respond(404, json=miss)
+        yield router
+
+
+def test_bare_text_routes_to_scan(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    assert "3 indicator(s), 2 lookup(s) via Shodan InternetDB" in result.output
+    assert "No source for these yet: 1 domain" in result.output
+    assert "ports 53, 443" in result.output
+    assert "not seen" in result.output
+    assert "2 result(s): 1 found, 1 not seen; 0 from cache" in result.output
+
+
+def test_second_scan_served_from_cache(scan_env: respx.MockRouter) -> None:
+    runner.invoke(app, ["scan", SCAN_TEXT])
+    calls = scan_env.calls.call_count
+    result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    assert "2 from cache" in result.output
+    assert "(cached)" in result.output
+    assert scan_env.calls.call_count == calls
+
+
+def test_refresh_bypasses_cache(scan_env: respx.MockRouter) -> None:
+    runner.invoke(app, [SCAN_TEXT])
+    calls = scan_env.calls.call_count
+    result = runner.invoke(app, ["--refresh", SCAN_TEXT], env={"COLUMNS": "200"})
+    assert "0 from cache" in result.output
+    assert scan_env.calls.call_count == calls + 2
+
+
+def test_no_cache_creates_no_db(scan_env: respx.MockRouter, tmp_path: Path) -> None:
+    result = runner.invoke(app, ["--no-cache", SCAN_TEXT])
+    assert result.exit_code == 0, result.output
+    assert not (tmp_path / "cache.sqlite3").exists()
+
+
+def test_scan_json(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["scan", "--json", SCAN_TEXT])
+    assert result.exit_code == 0, result.output
+    data = {d["indicator"]["value"]: d for d in json.loads(result.output)}
+    assert data["8.8.8.8"]["status"] == "ok"
+    assert data["8.8.8.8"]["source"] == "internetdb"
+    assert {"source": "internetdb", "name": "ports", "value": [53, 443]} in data["8.8.8.8"][
+        "signals"
+    ]
+    assert data["45.33.32.157"]["status"] == "not_found"
+
+
+def test_bare_file_option_routes_to_scan(scan_env: respx.MockRouter, tmp_path: Path) -> None:
+    path = tmp_path / "alert.txt"
+    path.write_text("from 8.8.8.8", encoding="utf-8")
+    result = runner.invoke(app, ["-f", str(path)])
+    assert result.exit_code == 0, result.output
+    assert "1 result(s)" in result.output
+
+
+def test_scan_no_indicators(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["nothing to see"])
+    assert result.exit_code == 0
+    assert "No indicators found" in result.output
+
+
+def test_scan_no_supported_indicators(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["evil[.]example[.]com"])
+    assert result.exit_code == 0, result.output
+    assert "0 lookup(s)" in result.output
+    assert scan_env.calls.call_count == 0
+
+
+def test_extract_still_a_subcommand() -> None:
+    result = runner.invoke(app, ["extract", "--json", "8.8.8.8"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)[0]["value"] == "8.8.8.8"
+
+
+def test_scan_subcommand_can_scan_the_word_extract(scan_env: respx.MockRouter) -> None:
+    result = runner.invoke(app, ["scan", "extract"])
+    assert result.exit_code == 0, result.output
+    assert "No indicators found" in result.output
+
+
+def test_help_mentions_bare_form() -> None:
+    result = runner.invoke(app, ["--help"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0
+    assert "scan" in result.output and "extract" in result.output

@@ -4,8 +4,8 @@ Paste an alert, email headers or a log snippet; get every indicator (hashes, IPs
 URLs, emails) extracted and, in later milestones, checked against several free threat-intel
 sources at once, with one verdict per indicator, ready to paste into a ticket.
 
-> **Status: pre-alpha.** Indicator extraction works today. Source lookups, verdicts, exports
-> and the desktop GUI are still being built.
+> **Status: pre-alpha.** Indicator extraction and IP lookups in Shodan InternetDB (no key
+> needed) work today. More sources, verdicts, exports and the desktop GUI are still being built.
 
 - A personal, open-source tool. **Bring your own free API keys**; you are responsible for
   following each source's terms. It works with **zero keys**: extraction runs fully offline.
@@ -36,9 +36,40 @@ triage extract -f alert.txt --json
 triage extract -f alert.txt --allow corp.example.com   # drop your own domains (and subdomains)
 ```
 
+Look indicators up (results print as they arrive; a bare `triage "TEXT"` means
+`triage scan "TEXT"`):
+
+```sh
+triage "beacon from 8.8.8[.]8 and 1.1.1.1"
+triage -f alert.txt --json
+triage -f alert.txt --refresh     # ignore cached answers
+triage -f alert.txt --no-cache    # don't read or write the local cache
+```
+
+To scan text that is exactly a subcommand's name, write `triage scan extract`.
+
 Extraction refangs common defanging (`hxxp`, `[.]`, `(.)`, `(dot)`, `[@]`, `[at]`, `[:]`),
 validates domains against the Public Suffix List (bundled snapshot, no network), drops
 private and reserved IPs, and adds derived indicators: an email's domain and a URL's host.
+
+## Local data
+
+Lookup answers are cached in a SQLite database so repeat scans are instant and free quotas
+last longer (InternetDB answers are kept for 7 days, "not seen" for 1 day; errors are never
+cached). It lives in your user data folder:
+
+- Windows: `%LOCALAPPDATA%\ioc-triage\ioc-triage.sqlite3`
+- macOS: `~/Library/Application Support/ioc-triage/ioc-triage.sqlite3`
+- Linux: `~/.local/share/ioc-triage/ioc-triage.sqlite3`
+
+Set `IOC_TRIAGE_DB` to use another file. The database holds the indicators you looked up and
+the sources' answers; treat it as alert data.
+
+## Sources
+
+| Source | Key | Indicators | Terms |
+|---|---|---|---|
+| Shodan InternetDB | none | IPv4, IPv6 | Free for non-commercial use only |
 
 ## Development
 

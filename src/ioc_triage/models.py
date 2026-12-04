@@ -1,10 +1,12 @@
-"""Core data models. M1 defines ``Indicator``; the rest of the model set arrives with M2+."""
+"""Core data models. ``Reason``, ``Verdict`` and ``Run`` arrive with the verdict engine (M5)."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class IndicatorType(StrEnum):
@@ -37,3 +39,50 @@ class Indicator(BaseModel):
     @property
     def key(self) -> tuple[IndicatorType, str]:
         return (self.type, self.value)
+
+
+class SourceStatus(StrEnum):
+    """Outcome of looking up one indicator in one source."""
+
+    OK = "ok"
+    NOT_FOUND = "not_found"
+    SKIPPED_NO_KEY = "skipped_no_key"
+    UNSUPPORTED = "unsupported"
+    RATE_LIMITED = "rate_limited"
+    QUOTA_EXHAUSTED = "quota_exhausted"
+    ERROR = "error"
+
+
+SignalValue = bool | int | float | str | list[int] | list[str]
+
+
+class Signal(BaseModel):
+    """A normalized fact from a source that a verdict rule can test, for example
+    ``Signal(source="internetdb", name="port_count", value=3)``. Rules never see raw JSON."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source: str
+    name: str
+    value: SignalValue
+
+
+class SourceResult(BaseModel):
+    """What one source said about one indicator."""
+
+    source: str
+    indicator: Indicator
+    status: SourceStatus
+    signals: list[Signal] = Field(default_factory=list)
+    summary: str = ""
+    link: str | None = None
+    raw: Any = None
+    fetched_at: datetime | None = None
+    from_cache: bool = False
+    error: str | None = None
+
+    def signal(self, name: str) -> SignalValue | None:
+        for sig in self.signals:
+            if sig.name == name:
+                return sig.value
+        return None

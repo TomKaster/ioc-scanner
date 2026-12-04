@@ -1,0 +1,1 @@
+{"cpes":["cpe:/a:ruby-lang:ruby","cpe:/a:fastly:fastly","cpe:/a:varnish-software:varnish_cache","cpe:/a:jekyllrb:jekyll:3.10.0"],"hostnames":["cdn-185-199-108-153.github.com","stat230a.berkeley.edu"],"ip":"185.199.108.153","ports":[80,443],"tags":["pqc"],"vulns":[]}
