@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -18,6 +19,12 @@ runner = CliRunner(env={"COLUMNS": "300"})
 VT = "https://www.virustotal.com/api/v3"
 CONTENT = b"a local sample, never seen before"
 SHA256 = hashlib.sha256(CONTENT).hexdigest()
+# CI forces colour, and Rich styles option names inside error panels.
+ANSI = re.compile(r"\[[0-9;]*m")
+
+
+def plain(text: str) -> str:
+    return ANSI.sub("", text)
 
 
 @pytest.fixture
@@ -199,10 +206,10 @@ def test_upload_option_errors(sample: Path, vt_key: None, args: list[str], messa
     args = [a.replace("{sample}", str(sample)) for a in args]
     result = runner.invoke(app, ["scan", *args], env={"COLUMNS": "200"})
     assert result.exit_code == 2
-    assert message in result.output
+    assert message in plain(result.output)
 
 
 def test_upload_needs_vt_key(sample: Path) -> None:
     result = runner.invoke(app, ["--hash-file", str(sample), "--upload"], env={"COLUMNS": "200"})
     assert result.exit_code == 2
-    assert "VirusTotal key" in result.output
+    assert "VirusTotal key" in plain(result.output)
