@@ -31,8 +31,10 @@ from ioc_triage.engine.runner import Runner
 from ioc_triage.export import FORMATS as EXPORT_FORMATS
 from ioc_triage.export import render as render_export
 from ioc_triage.extract import Allowlist, extract
+from ioc_triage.hashing import FileHashes, hash_file, human_size
 from ioc_triage.models import (
     Indicator,
+    IndicatorType,
     ReasonSeverity,
     Run,
     SourceResult,
@@ -40,8 +42,15 @@ from ioc_triage.models import (
     Verdict,
     VerdictLevel,
 )
-from ioc_triage.sources.base import Source, SourceOptions
+from ioc_triage.sources.base import (
+    QuotaExhausted,
+    RateLimited,
+    Source,
+    SourceError,
+    SourceOptions,
+)
 from ioc_triage.sources.registry import build_sources
+from ioc_triage.sources.virustotal import QUOTA_RETRY_AFTER, VirusTotal
 from ioc_triage.storage import Database, SchemaTooNewError, default_db_path
 from ioc_triage.verdict import RulesError, RuleSet, load_rules, score_all
 from ioc_triage.verdict.rules import default_rules_text
@@ -302,6 +311,25 @@ def scan_cmd(
             show_default=False,
         ),
     ] = None,
+    hash_files: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--hash-file",
+            help="Hash this local file (MD5, SHA-1, SHA-256) and look up its SHA-256. "
+            "The file itself is never sent unless you add --upload. Repeatable.",
+            exists=True,
+            dir_okay=False,
+            readable=True,
+        ),
+    ] = None,
+    upload: Annotated[
+        bool,
+        typer.Option(
+            "--upload",
+            help="With --hash-file: offer to upload each file VirusTotal has never seen. "
+            "Each upload needs you to type 'upload'.",
+        ),
+    ] = False,
     allow: AllowOpt = None,
     allowlist_file: AllowlistOpt = None,
     no_derived: NoDerivedOpt = False,
@@ -327,12 +355,36 @@ def scan_cmd(
     """
     export_fmt = _export_format(fmt, as_json, output)
     to_stdout = export_fmt is not None and output is None
+    if upload and not hash_files:
+        raise typer.BadParameter("--upload only works with --hash-file", param_hint="--upload")
+    if upload and to_stdout:
+        raise typer.BadParameter(
+            "--upload asks for confirmation, which can't share stdout with an export; "
+            "write the export with -o instead",
+            param_hint="--upload",
+        )
     settings = load_settings()
+    vt_key = settings.keys().get(VirusTotal.key_setting or "")
+    if upload and not vt_key:
+        raise typer.BadParameter(
+            "--upload needs a VirusTotal key (see `triage setup`)", param_hint="--upload"
+        )
     rules = _load_rules_or_fail(rules_file or settings.rules_file)
     if allowlist_file is None:
         allowlist_file = settings.allowlist_file
-    indicators = _load_indicators(text, file, allow, allowlist_file, no_derived)
+    files = _hash_files(hash_files or [])
+    indicators: list[Indicator] = []
+    if not files or text is not None or file is not None:
+        indicators = _load_indicators(text, file, allow, allowlist_file, no_derived)
+    known = {i.key for i in indicators}
+    for fh in files:
+        hashed = _file_indicator(fh)
+        if hashed.key not in known:
+            known.add(hashed.key)
+            indicators.append(hashed)
     console = Console(highlight=False)
+    if files and not to_stdout:
+        _print_file_hashes(files, console)
     options = SourceOptions(full_urls=full_urls or settings.full_urls)
 
     if not indicators and not to_stdout:
@@ -357,6 +409,135 @@ def scan_cmd(
     if output is not None and export_fmt is not None:
         _write_export(output, render_export(run, export_fmt, names, defang=defang_opt))
         console.print(Text(f"Wrote {export_fmt} to {output}", style="bold"))
+    if upload and vt_key:
+        with _open_cache(no_cache) as cache:
+            _offer_uploads(files, results, vt_key, cache, console)
+
+
+# --- local files (M7) -----------------------------------------------------------------------
+
+UPLOAD_WORD = "upload"
+
+
+def _hash_files(paths: list[Path]) -> list[FileHashes]:
+    out: list[FileHashes] = []
+    for path in paths:
+        try:
+            out.append(hash_file(path))
+        except OSError as exc:
+            raise typer.BadParameter(
+                f"Cannot read {path}: {exc.strerror}", param_hint="--hash-file"
+            ) from exc
+    return out
+
+
+def _file_indicator(fh: FileHashes) -> Indicator:
+    return Indicator(type=IndicatorType.SHA256, value=fh.sha256, original=fh.path.name)
+
+
+def _print_file_hashes(files: list[FileHashes], console: Console) -> None:
+    for fh in files:
+        console.print(Text(f"{fh.path} ({human_size(fh.size)})", style="bold"))
+        console.print(Text(f"  MD5     {fh.md5}\n  SHA-1   {fh.sha1}\n  SHA-256 {fh.sha256}"))
+
+
+def _offer_uploads(
+    files: list[FileHashes],
+    results: list[SourceResult],
+    api_key: str,
+    cache: Cache | None,
+    console: Console,
+) -> None:
+    """Decision 4: only files VirusTotal answered "not found" for, one typed confirmation
+    each, no batch and no way to skip the question."""
+    vt_status = {
+        r.indicator.value: r.status
+        for r in results
+        if r.source == VirusTotal.name and r.indicator.type == IndicatorType.SHA256
+    }
+    done: set[str] = set()
+    for fh in files:
+        if fh.sha256 in done:
+            continue
+        done.add(fh.sha256)
+        status = vt_status.get(fh.sha256)
+        if status == SourceStatus.OK:
+            console.print(Text(f"{fh.path.name}: already known to VirusTotal, not uploading."))
+            continue
+        if status != SourceStatus.NOT_FOUND:
+            why = status.value.replace("_", " ") if status else "no answer"
+            console.print(
+                Text(
+                    f"{fh.path.name}: not uploading, because VirusTotal's lookup didn't come back "
+                    f"'not found' ({why}). Scan again once it answers.",
+                    style="yellow",
+                )
+            )
+            continue
+        console.print()
+        console.print(
+            Text(
+                f"{fh.path} ({human_size(fh.size)}) is not known to VirusTotal.\n"
+                "Uploading shares the file with VirusTotal and its community: paying VirusTotal "
+                "subscribers can download it. Don't upload anything that may hold confidential, "
+                "personal or customer data.",
+                style="yellow",
+            )
+        )
+        try:
+            answer = typer.prompt(
+                f"Type '{UPLOAD_WORD}' to upload {fh.path.name}, or press Enter to skip",
+                default="",
+                show_default=False,
+            )
+        except typer.Abort:
+            console.print("No answer; nothing more will be uploaded.")
+            return
+        if answer.strip() != UPLOAD_WORD:
+            console.print(f"Skipped {fh.path.name}.")
+            continue
+        try:
+            analysis = asyncio.run(_upload_async(fh, api_key, cache, console))
+        except SourceError as exc:
+            console.print(Text(f"Upload of {fh.path.name} failed: {exc}", style="red"))
+            continue
+        except OSError as exc:
+            console.print(Text(f"Cannot read {fh.path}: {exc.strerror}", style="red"))
+            continue
+        console.print(
+            Text(
+                f"Uploaded {fh.path.name} (analysis {analysis}). Analysis usually takes a few "
+                f"minutes; then run: triage {fh.sha256}",
+                style="green",
+            )
+        )
+        console.print(Text(f"https://www.virustotal.com/gui/file/{fh.sha256}", style="dim"))
+
+
+async def _upload_async(fh: FileHashes, api_key: str, cache: Cache | None, console: Console) -> str:
+    async with _http_client() as client:
+        vt = VirusTotal(client, api_key)
+        for attempt in range(2):
+            limit = vt.rate.per_day
+            if cache is not None and limit and not await cache.try_consume_quota(vt.name, limit):
+                raise QuotaExhausted(f"daily quota of {limit} used up (resets 00:00 UTC)")
+            try:
+                analysis = await vt.upload(fh.path)
+            except RateLimited as exc:
+                if attempt:
+                    raise
+                wait = exc.retry_after or QUOTA_RETRY_AFTER
+                console.print(f"VirusTotal rate limit; waiting {wait:.0f} s before retrying.")
+                await _sleep(wait)
+                continue
+            if cache is not None:
+                # The cached "not found" is now wrong; the next scan should ask again.
+                await cache.forget(vt.name, IndicatorType.SHA256, fh.sha256)
+            return analysis
+    raise AssertionError("unreachable")
+
+
+_sleep = asyncio.sleep
 
 
 def _export_format(fmt: str | None, as_json: bool, output: Path | None) -> str | None:

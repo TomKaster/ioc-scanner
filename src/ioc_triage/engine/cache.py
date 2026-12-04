@@ -95,6 +95,14 @@ class Cache:
                 ),
             )
 
+    def _forget(self, source: str, ioc_type: IndicatorType, value: str) -> int:
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                "DELETE FROM cache WHERE source = ? AND ioc_type = ? AND value = ?",
+                (source, ioc_type.value, value),
+            )
+            return cur.rowcount
+
     def _purge_expired(self) -> int:
         with self.db.transaction() as conn:
             cur = conn.execute("DELETE FROM cache WHERE expires_at <= ?", (_ts(self._now()),))
@@ -117,6 +125,10 @@ class Cache:
         ttl: timedelta,
     ) -> None:
         await asyncio.to_thread(self._put, source, ioc_type, value, status, raw, ttl)
+
+    async def forget(self, source: str, ioc_type: IndicatorType, value: str) -> int:
+        """Drop one cached answer (after an upload, so the next scan asks again)."""
+        return await asyncio.to_thread(self._forget, source, ioc_type, value)
 
     async def purge_expired(self) -> int:
         return await asyncio.to_thread(self._purge_expired)

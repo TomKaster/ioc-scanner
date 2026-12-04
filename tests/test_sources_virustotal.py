@@ -278,3 +278,71 @@ async def test_runner_marks_stripped_url(cache: Any) -> None:
         again = await runner.collect([URL])
     assert first[0].queried_as == "http://evil.example.com/a"
     assert again[0].from_cache and again[0].queried_as == "http://evil.example.com/a"
+
+
+# --- upload (M7) ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sample(tmp_path: Path) -> Path:
+    path = tmp_path / "sample.bin"
+    path.write_bytes(b"MZ not really a program")
+    return path
+
+
+async def test_upload_small_file_posts_to_files(sample: Path) -> None:
+    async with httpx.AsyncClient() as client, respx.mock() as router:
+        route = router.post(f"{API}/files").respond(200, json=fx("analysis_queued.json"))
+        analysis = await VirusTotal(client, KEY).upload(sample)
+    assert analysis == fx("analysis_queued.json")["data"]["id"]
+    request = route.calls.last.request
+    assert request.headers["x-apikey"] == KEY
+    body = request.content
+    assert b'name="file"; filename="sample.bin"' in body
+    assert b"MZ not really a program" in body
+
+
+async def test_upload_large_file_uses_upload_url(
+    sample: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vt_module, "MAX_DIRECT_UPLOAD", 4)
+    target = fx("upload_url.json")["data"]
+    async with httpx.AsyncClient() as client, respx.mock(assert_all_called=False) as router:
+        get_url = router.get(f"{API}/files/upload_url").respond(200, json=fx("upload_url.json"))
+        post = router.post(target).respond(200, json=fx("analysis_queued.json"))
+        direct = router.post(f"{API}/files")
+        await VirusTotal(client, KEY).upload(sample)
+    assert get_url.called and post.called and not direct.called
+    assert post.calls.last.request.headers["x-apikey"] == KEY
+
+
+async def test_upload_rejects_oversized_file(sample: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vt_module, "MAX_UPLOAD", 4)
+    async with httpx.AsyncClient() as client, respx.mock() as router:
+        with pytest.raises(BadInput, match="upload limit"):
+            await VirusTotal(client, KEY).upload(sample)
+        assert not router.calls
+
+
+async def test_upload_bad_upload_url(sample: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vt_module, "MAX_DIRECT_UPLOAD", 4)
+    async with httpx.AsyncClient() as client, respx.mock() as router:
+        router.get(f"{API}/files/upload_url").respond(200, json={"data": "http://plain.example/"})
+        with pytest.raises(Transient, match="upload URL"):
+            await VirusTotal(client, KEY).upload(sample)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (401, "error_wrong_key.json", AuthError),
+        (429, "error_too_many.json", RateLimited),
+        (200, None, Transient),
+    ],
+)
+async def test_upload_errors(sample: Path, status: int, body: str | None, error: type) -> None:
+    payload = fx(body) if body else {"data": {"type": "file", "id": "x"}}
+    async with httpx.AsyncClient() as client, respx.mock() as router:
+        router.post(f"{API}/files").respond(status, json=payload)
+        with pytest.raises(error):
+            await VirusTotal(client, KEY).upload(sample)

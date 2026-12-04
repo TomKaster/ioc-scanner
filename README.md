@@ -5,7 +5,7 @@ URLs, emails) extracted and, in later milestones, checked against several free t
 sources at once, with one verdict per indicator, ready to paste into a ticket.
 
 > **Status: pre-alpha.** Indicator extraction, key management, lookups in seven sources,
-> verdicts and exports work today. Local file hashing and the desktop GUI are still being built.
+> verdicts, exports and local file hashing work today. The desktop GUI is still being built.
 
 - A personal, open-source tool. **Bring your own free API keys**; you are responsible for
   following each source's terms. It works with **zero keys**: extraction runs fully offline.
@@ -68,6 +68,26 @@ md and txt **defang** indicators by default (`hxxps://evil[.]com`, `8.8.8[.]8`) 
 chat don't turn them into live links; `--no-defang` turns that off. csv keeps raw values unless
 you pass `--defang`; json is always the raw run. `triage` refangs its own output, so an export
 can be scanned again.
+
+### Local files
+
+```sh
+triage --hash-file invoice.exe                       # hash locally, look up the SHA-256
+triage --hash-file a.exe --hash-file b.dll           # several files
+triage --hash-file invoice.exe --upload              # offer to upload it if VirusTotal has never seen it
+```
+
+`--hash-file` reads the file in 1 MB chunks, prints its MD5, SHA-1 and SHA-256, and looks up
+**only the SHA-256**. The file never leaves your machine.
+
+`--upload` (needs a VirusTotal key) is opt-in and asks every time:
+
+- It is offered only for files whose VirusTotal lookup came back **not found**.
+- Each file needs you to type `upload`; anything else, or no answer, skips it. There is no
+  batch mode and no setting that skips the question.
+- **Uploaded files are shared:** paying VirusTotal subscribers can download them. Never upload
+  anything that may hold confidential, personal or customer data.
+- Files up to 650 MB. Analysis takes a few minutes; scan the hash again afterwards.
 
 Extraction refangs common defanging (`hxxp`, `[.]`, `(.)`, `(dot)`, `[@]`, `[at]`, `[:]`),
 validates domains against the Public Suffix List (bundled snapshot, no network), drops

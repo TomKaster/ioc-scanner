@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import quote
 
@@ -39,6 +40,12 @@ _HASHES = frozenset({IndicatorType.MD5, IndicatorType.SHA1, IndicatorType.SHA256
 # QuotaExceededError covers the minute, daily and monthly quotas alike. Our bucket keeps to the
 # minute quota, so after this wait a second QuotaExceededError means the day (or month) is gone.
 QUOTA_RETRY_AFTER = 61.0
+
+# POST /files takes up to 32 MB; bigger files (up to 650 MB) go to a one-time URL from
+# GET /files/upload_url. Checked against the v3 docs on 2026-12-04.
+MAX_DIRECT_UPLOAD = 32 * 1024 * 1024
+MAX_UPLOAD = 650 * 1024 * 1024
+UPLOAD_TIMEOUT = httpx.Timeout(600.0, connect=10.0)
 
 
 def url_id(url: str) -> str:
@@ -151,6 +158,40 @@ class VirusTotal(Source):
         if status >= 500 or code in ("TransientError", "DeadlineExceededError"):
             raise Transient(detail)
         raise BadInput(detail)
+
+    # --- upload (opt-in, M7) ---------------------------------------------------------------
+
+    async def upload(self, path: Path) -> str:
+        """Submit a file for analysis and return VirusTotal's analysis id.
+
+        Only the CLI's confirmed ``--upload`` flow calls this; lookups never upload anything.
+        """
+        size = path.stat().st_size
+        if size > MAX_UPLOAD:
+            raise BadInput(f"{path.name} is over VirusTotal's {MAX_UPLOAD >> 20} MB upload limit")
+        url = f"{API}/files"
+        try:
+            if size > MAX_DIRECT_UPLOAD:
+                resp = await self.client.get(f"{API}/files/upload_url", headers=self.headers())
+                upload_url = self.check(resp).data.get("data")
+                if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
+                    raise Transient("VirusTotal returned no usable upload URL")
+                url = upload_url
+            with path.open("rb") as fh:
+                resp = await self.client.post(
+                    url,
+                    headers=self.headers(),
+                    files={"file": (path.name, fh, "application/octet-stream")},
+                    timeout=UPLOAD_TIMEOUT,
+                )
+        except httpx.TimeoutException as exc:
+            raise Transient(f"upload timed out: {exc.__class__.__name__}") from exc
+        except httpx.TransportError as exc:
+            raise Transient(f"connection failed: {exc}") from exc
+        data = self.check(resp).data.get("data")
+        if not isinstance(data, dict) or data.get("type") != "analysis" or not data.get("id"):
+            raise Transient("VirusTotal accepted the upload but returned no analysis id")
+        return str(data["id"])
 
     # --- parsing ----------------------------------------------------------------------------
 

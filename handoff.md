@@ -4,8 +4,8 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 
 ## Status
 - **M0, M1 and M2 are done (2026-12-04)**, committed and pushed to https://github.com/TomKaster/ioc-triage (private; it replaced the earlier `IOC-Scanner` repo); CI passes.
-- **M3 to M7 are being built in one go (the user asked for that on 2026-12-04).** Each milestone is committed **locally** once its tests pass and is **not pushed**; the user approves the batch at the end, then all of it is pushed. **M3, M4, M5 and M6 are committed locally.** `uv run pytest` passes (471 tests, also with `-W error`); ruff and mypy are clean.
-- **Next step:** M7 (local files: `--hash-file`, opt-in `--upload`). See section 4.
+- **M3 to M7 are being built in one go (the user asked for that on 2026-12-04).** Each milestone is committed **locally** once its tests pass and is **not pushed**; the user approves the batch at the end, then all of it is pushed. **M3, M4, M5, M6 and M7 are committed locally.** `uv run pytest` passes (510 tests, also with `-W error`); ruff and mypy are clean.
+- **Next step:** the user approves M3 to M7; then push all local commits to origin/main and confirm CI. After that, M8 (desktop GUI).
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
 ### What M0/M1 built
@@ -44,6 +44,19 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 - **CLI scan:** reads settings (keys, allowlist file, `full_urls`) and has `--full-urls`. Sources without a key are named once in the header ("Skipped (no API key): VirusTotal. Run `triage setup`") instead of one row per indicator; they are still in `--json`.
 - **Tests (now 331):** `test_config.py` (layering, origins, masking, every command), `test_sources_virustotal.py`. `conftest.py` is now hermetic: each test runs in an empty temp dir with no key env vars, a non-existent config path, a temp DB and an in-memory `FakeKeyring`; a shared `cache` fixture. VT fixtures in `tests/fixtures/virustotal/` are **hand-built from the documented shapes** (recording needs a real key); its README says so.
 - **Dependencies:** `pydantic-settings>=2.4` (brings `python-dotenv`); `keyring` joins the dev group.
+
+### What M7 built
+- **`hashing.py`:** `hash_file(path, chunk_size=1 MiB)` gives `FileHashes(path, size, md5, sha1, sha256)` in one streaming pass (`usedforsecurity=False` for MD5/SHA-1); `human_size()`.
+- **`VirusTotal.upload(path)`:** `POST /files` (multipart field `file`) for files up to 32 MB; bigger ones `GET /files/upload_url` first (the answer's `data` is a one-time URL, which must be https) and post there; over 650 MB is `BadInput` before any request. Returns the analysis id (`data.type == "analysis"`); errors map through the same `check()` as lookups. Upload timeout 600 s.
+- **`Cache.forget(source, type, value)`:** drops one cached answer; used after an upload so the next scan asks VirusTotal again instead of reusing "not found".
+- **CLI:** `scan --hash-file PATH` (repeatable; must exist) prints each file's three hashes and adds a sha256 indicator (`original` = file name; identical files dedupe). With only `--hash-file`, stdin is not read; TEXT or `-f` can be combined with it. `--upload`: needs `--hash-file` and a VirusTotal key, and refuses a stdout export (the prompt would mix into it; use `-o`). After the verdict table, each file whose VirusTotal lookup was **not_found** gets the warning (paying subscribers can download uploads) and a prompt; only the exact word `upload` uploads, Enter or anything else skips, EOF stops all further uploads. Known files and failed lookups are never offered (the message says why). Each upload counts against the VirusTotal daily quota; one `RateLimited` waits (`QUOTA_RETRY_AFTER`, 61 s) and retries once, a second quota error is "quota used up".
+- **Tests (now 510):** `test_hashing.py` (FIPS/RFC test vectors for "abc", chunk boundaries, empty and missing files), upload tests in `test_sources_virustotal.py` (direct, upload_url path, size limit, bad URL, error mapping) and `test_upload_cli.py` (only sha256 looked up, no stdin read, dedupe, typed confirmation, every wrong answer skips, EOF, one confirmation per file, known and failed lookups not offered, cache cleared after upload, failure message, rate-limit retry, option errors). New hand-built fixture `virustotal/upload_url.json`.
+
+### Decisions made while building M7 (no need to revisit unless the user asks)
+- **`--hash-file` is a repeatable option on `scan`** (`--hash-file a --hash-file b`), since Typer has no variadic options; `triage --hash-file X` still works through the default-command routing.
+- **The confirmation word is case-sensitive** (`upload`, not `UPLOAD`) and leading/trailing spaces are ignored.
+- **No analysis polling.** The CLI prints the analysis id and the VirusTotal link and tells you to scan the hash again later; waiting minutes inside the CLI wasn't worth it. The GUI can poll in M8 if wanted.
+- **Tests never use EICAR**, because antivirus on Windows runners may quarantine it mid-test.
 
 ### What M6 built
 - **`export/`:** `common.py` (`defang`, `defang_url`, `defang_derived`, `Row` with `links()`, `notes()`, `queried_as()`; `rows`, `tally`, `timestamp`), `markdown.py`, `text.py`, `csv_.py`, `json_.py`; `export.render(run, fmt, names, defang=None)`, `FORMATS`, `DEFANG_BY_DEFAULT = {md, txt}`.
@@ -113,7 +126,7 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 - **Front ends: a CLI (Typer) and a PySide6 desktop GUI. No web UI, no hosted version.** The user rejected both.
 - Each user brings their own keys. The tool must work with **zero keys**: extraction works offline, InternetDB, RDAP and keyless GreyNoise need no key, and sources without a key are skipped.
 - Never make live API calls in tests or CI (use respx). Never commit API keys; ship `.env.example`.
-- The API facts table was checked against the vendors' docs on 2026-12-04. Re-check a source's docs before building its plugin if anything looks off. Facts marked "from memory" (VirusTotal upload endpoints) **must be verified before M7**.
+- The API facts table was checked against the vendors' docs on 2026-12-04. Re-check a source's docs before building its plugin if anything looks off. The VirusTotal upload endpoints were verified against the v3 docs on 2026-12-04, before M7.
 - Work milestone by milestone. Each one ends with something runnable and with tests passing.
 - **Git:** the remote is `origin` = https://github.com/TomKaster/ioc-triage, default branch `main`. **Once the user approves a milestone, commit it and push it to `origin/main`.** Don't push before that approval. The repo uses standard **SHA-1** object IDs. It was first created as SHA-256, but `actions/checkout` can't check out SHA-256 repos (actions/checkout#1843), so on 2026-12-04 it was deleted and recreated as SHA-1. Don't switch to SHA-256.
 - **Keep this file current.** Every milestone commit must include an updated `handoff.md`. In it:
@@ -310,7 +323,7 @@ class Source(ABC):
    - CLI `triage --hash-file X --upload` and a GUI "Upload to VirusTotal…" action. Each file needs its own typed confirmation (`upload`) and a warning that paying VirusTotal subscribers can download uploaded files.
    - Upload happens only after a hash lookup comes back "not found".
    - There's no batch or silent upload, and no config setting can skip the confirmation.
-   - Uses `POST /files`; for files over 32 MB it first gets an upload URL from `GET /files/upload_url`. Built in M7. **These upload endpoints and size limits come from memory, not from today's docs check. Verify them before building M7.**
+   - Uses `POST /files`; for files over 32 MB it first gets an upload URL from `GET /files/upload_url`. Built in M7. Verified against the v3 docs on 2026-12-04: `POST /files` takes files up to 32 MB; `GET /files/upload_url` returns a one-time URL for files up to 650 MB.
 5. **URL privacy:**
    - By default, query strings and fragments are removed before sending a URL to VirusTotal or URLhaus.
    - `--full-urls` (CLI) or a GUI toggle sends the whole URL.
