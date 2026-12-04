@@ -3,7 +3,7 @@
 _Last updated: 2026-12-04. This file is the source of truth for new sessions. Read all of it before writing code._
 
 ## Status
-- **M0 and M1 are done (2026-12-04).** `uv run pytest` passes (186 tests); `ruff check`, `ruff format --check` and `mypy` are clean. M0 and M1 are committed on `main` (`652adcc`). There is no remote yet, so nothing is pushed.
+- **M0 and M1 are done (2026-12-04).** `uv run pytest` passes (186 tests); `ruff check`, `ruff format --check` and `mypy` are clean. M0 and M1 are committed on `main` and pushed to https://github.com/TomKaster/ioc-triage (private; renamed from `IOC-Scanner`, so the old URL redirects).
 - **Next step: M2** (engine and first source): the rest of the models, the SQLite cache, the token bucket and the runner, with InternetDB as the first source. See section 4.
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
@@ -35,6 +35,7 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 - Never make live API calls in tests or CI (use respx). Never commit API keys; ship `.env.example`.
 - The API facts table was checked against the vendors' docs on 2026-12-04. Re-check a source's docs before building its plugin if anything looks off. Facts marked "from memory" (VirusTotal upload endpoints) **must be verified before M7**.
 - Work milestone by milestone. Each one ends with something runnable and with tests passing.
+- **Git:** the remote is `origin` = https://github.com/TomKaster/ioc-triage, default branch `main`. **Once the user approves a milestone, commit it and push it to `origin/main`.** Don't push before that approval. The repo uses **SHA-256** object IDs, so any fresh clone or new repo must use `--object-format=sha256`.
 
 ## Done criteria for M0 and M1
 - **M0:**
