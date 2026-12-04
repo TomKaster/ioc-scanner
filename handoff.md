@@ -5,7 +5,7 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 ## Status
 - **M0, M1 and M2 are done (2026-12-04)**, committed and pushed to https://github.com/TomKaster/ioc-triage (private; it replaced the earlier `IOC-Scanner` repo); CI passes.
 - **M3 to M7 are done (2026-12-04)**, built in one go at the user's request, approved, pushed to origin/main and green in CI on all 7 jobs. `uv run pytest` passes (510 tests, also with `-W error`); ruff and mypy are clean.
-- **Next step:** M8 (desktop GUI). Still open from earlier: opt-in live tests (`pytest -m live`) were never added, so the keyed sources' fixtures are hand-built, not recorded. CI's forced colour means CLI tests that check error panels must strip ANSI codes (see `plain()` in `test_upload_cli.py`).
+- **Next step:** M8 (desktop GUI). M8 must also add run history (the `runs`/`run_items` tables as a new migration, `triage history clear`, decision 7), which M5 deferred to the History panel. Still open from earlier: opt-in live tests (`pytest -m live`) were never added, so the keyed sources' fixtures are hand-built, not recorded. CI's forced colour means CLI tests that check error panels must strip ANSI codes (see `plain()` in `test_upload_cli.py`).
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
 ### What M0/M1 built
