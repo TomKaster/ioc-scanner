@@ -227,3 +227,10 @@ def test_help_mentions_bare_form() -> None:
     result = runner.invoke(app, ["--help"], env={"COLUMNS": "200"})
     assert result.exit_code == 0
     assert "scan" in result.output and "extract" in result.output
+
+
+def test_count_line_order_is_fixed(scan_env: respx.MockRouter) -> None:
+    # Two warm runs: the second is served from the cache in whatever order tasks finish.
+    for _ in range(2):
+        result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
+        assert "2 result(s): 1 found, 1 not seen;" in result.output

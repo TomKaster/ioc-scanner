@@ -291,9 +291,10 @@ def _scan(
     results = asyncio.run(_scan_async(indicators, cache, read_cache, console))
     if not results:
         return
-    counts = Counter(_STATUS_STYLE[r.status][0] for r in results)
+    counts = Counter(r.status for r in results)
     cached = sum(r.from_cache for r in results)
-    parts = [f"{n} {label}" for label, n in counts.most_common()]
+    # Fixed status order (not arrival order), so the line reads the same on every run.
+    parts = [f"{counts[st]} {label}" for st, (label, _) in _STATUS_STYLE.items() if counts[st]]
     console.print(
         Text(f"{len(results)} result(s): {', '.join(parts)}; {cached} from cache", style="bold")
     )
