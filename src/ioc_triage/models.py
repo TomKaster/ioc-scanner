@@ -80,6 +80,8 @@ class SourceResult(BaseModel):
     fetched_at: datetime | None = None
     from_cache: bool = False
     error: str | None = None
+    # Set when the source was sent something other than ``indicator.value`` (a stripped URL).
+    queried_as: str | None = None
 
     def signal(self, name: str) -> SignalValue | None:
         for sig in self.signals:

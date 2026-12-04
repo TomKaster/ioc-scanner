@@ -7,6 +7,8 @@ import codecs
 import json
 import sys
 from collections import Counter
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -20,11 +22,13 @@ from rich.text import Text
 from typer.core import TyperGroup
 
 from ioc_triage import __version__
+from ioc_triage.config import load_settings
+from ioc_triage.config_cli import config_app, setup_cmd
 from ioc_triage.engine.cache import Cache
 from ioc_triage.engine.runner import Runner
 from ioc_triage.extract import Allowlist, extract
 from ioc_triage.models import Indicator, SourceResult, SourceStatus
-from ioc_triage.sources.base import Source
+from ioc_triage.sources.base import Source, SourceOptions
 from ioc_triage.sources.registry import build_sources
 from ioc_triage.storage import Database, SchemaTooNewError, default_db_path
 
@@ -216,6 +220,8 @@ def _result_row(result: SourceResult, ind_width: int) -> Table:
     row.add_column(width=12, no_wrap=True)
     row.add_column(overflow="fold")
     detail = Text(result.summary or result.error or "")
+    if result.queried_as:
+        detail.append(" (queried as stripped URL)", style="dim")
     if result.from_cache:
         detail.append(" (cached)", style="dim")
     row.add_row(
@@ -225,6 +231,15 @@ def _result_row(result: SourceResult, ind_width: int) -> Table:
         detail,
     )
     return row
+
+
+FullUrlsOpt = Annotated[
+    bool,
+    typer.Option(
+        "--full-urls",
+        help="Send URLs with their query string and fragment (stripped by default).",
+    ),
+]
 
 
 @app.command("scan")
@@ -237,6 +252,7 @@ def scan_cmd(
     allow: AllowOpt = None,
     allowlist_file: AllowlistOpt = None,
     no_derived: NoDerivedOpt = False,
+    full_urls: FullUrlsOpt = False,
     refresh: Annotated[
         bool,
         typer.Option("--refresh", help="Ignore cached answers (fresh answers are still cached)."),
@@ -248,73 +264,95 @@ def scan_cmd(
     """Extract indicators and look each one up in every source that supports it.
 
     Results print as they arrive. Answers are cached locally, so a repeat scan is instant.
+    Sources without a configured key are skipped; see `triage setup`.
     """
+    settings = load_settings()
+    if allowlist_file is None:
+        allowlist_file = settings.allowlist_file
     indicators = _load_indicators(text, file, allow, allowlist_file, no_derived)
     console = Console(highlight=False)
+    options = SourceOptions(full_urls=full_urls or settings.full_urls)
 
-    db: Database | None = None
-    cache: Cache | None = None
-    if not no_cache:
-        try:
-            db = Database(default_db_path())
-        except SchemaTooNewError as exc:
-            raise typer.BadParameter(str(exc)) from exc
-        cache = Cache(db)
+    with _open_cache(no_cache) as cache:
+        _scan(
+            indicators,
+            cache,
+            keys=settings.keys(),
+            options=options,
+            read_cache=not refresh,
+            as_json=as_json,
+            console=console,
+        )
 
+
+@contextmanager
+def _open_cache(disabled: bool) -> Iterator[Cache | None]:
+    if disabled:
+        yield None
+        return
     try:
-        _scan(indicators, cache, read_cache=not refresh, as_json=as_json, console=console)
+        db = Database(default_db_path())
+    except SchemaTooNewError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    try:
+        yield Cache(db)
     finally:
-        if db is not None:
-            db.close()
-
-
-def _sources(client: httpx.AsyncClient) -> list[Source]:
-    # M3 brings config and keys; until then every built-in source runs without a key.
-    return build_sources(client, {})
+        db.close()
 
 
 def _scan(
     indicators: list[Indicator],
     cache: Cache | None,
     *,
+    keys: Mapping[str, str | None],
+    options: SourceOptions,
     read_cache: bool,
     as_json: bool,
     console: Console,
 ) -> None:
     if as_json:
-        results = asyncio.run(_scan_async(indicators, cache, read_cache, None))
+        results = asyncio.run(_scan_async(indicators, cache, keys, options, read_cache, None))
         typer.echo(json.dumps(_RESULTS.dump_python(results, mode="json"), indent=2))
         return
     if not indicators:
         console.print("No indicators found.")
         return
-    results = asyncio.run(_scan_async(indicators, cache, read_cache, console))
-    if not results:
+    results = asyncio.run(_scan_async(indicators, cache, keys, options, read_cache, console))
+    shown = [r for r in results if r.status != SourceStatus.SKIPPED_NO_KEY]
+    if not shown:
         return
-    counts = Counter(r.status for r in results)
-    cached = sum(r.from_cache for r in results)
+    counts = Counter(r.status for r in shown)
+    cached = sum(r.from_cache for r in shown)
     # Fixed status order (not arrival order), so the line reads the same on every run.
     parts = [f"{counts[st]} {label}" for st, (label, _) in _STATUS_STYLE.items() if counts[st]]
     console.print(
-        Text(f"{len(results)} result(s): {', '.join(parts)}; {cached} from cache", style="bold")
+        Text(f"{len(shown)} result(s): {', '.join(parts)}; {cached} from cache", style="bold")
     )
 
 
 async def _scan_async(
     indicators: list[Indicator],
     cache: Cache | None,
+    keys: Mapping[str, str | None],
+    options: SourceOptions,
     read_cache: bool,
     console: Console | None,
 ) -> list[SourceResult]:
-    """Run the lookups. With a console, print a header and each result as it arrives."""
+    """Run the lookups. With a console, print a header and each result as it arrives.
+    Sources skipped for want of a key are named in the header, not printed per indicator."""
     async with _http_client() as client:
-        sources = _sources(client)
+        sources = build_sources(client, keys, options=options)
         runner = Runner(sources, cache, read_cache=read_cache)
         if console is None:
             return await runner.collect(indicators)
 
-        total = Runner.plan(sources, indicators)
-        used = [s.display_name for s in sources if any(s.supports_indicator(i) for i in indicators)]
+        def applies(src: Source) -> bool:
+            return any(src.supports_indicator(i) for i in indicators)
+
+        active = [s for s in sources if s.enabled()]
+        skipped = [s.display_name for s in sources if not s.enabled() and applies(s)]
+        total = Runner.plan(active, indicators)
+        used = [s.display_name for s in active if applies(s)]
         uncovered = Counter(
             i.type.value for i in indicators if not any(s.supports_indicator(i) for s in sources)
         )
@@ -322,13 +360,20 @@ async def _scan_async(
             f"{len(indicators)} indicator(s), {total} lookup(s)"
             + (f" via {', '.join(used)}" if used else "")
         )
+        if skipped:
+            console.print(
+                Text(
+                    f"Skipped (no API key): {', '.join(skipped)}. Run `triage setup` to add keys.",
+                    style="yellow",
+                )
+            )
         if uncovered:
             kinds = ", ".join(f"{n} {kind}" for kind, n in sorted(uncovered.items()))
             console.print(Text(f"No source for these yet: {kinds}", style="dim"))
         if total == 0:
-            return []
+            return await runner.collect(indicators)
 
-        covered = [i for i in indicators if any(s.supports_indicator(i) for s in sources)]
+        covered = [i for i in indicators if any(s.supports_indicator(i) for s in active)]
         ind_width = min(45, max(len(i.value) for i in covered))
         results: list[SourceResult] = []
         with Progress(
@@ -342,6 +387,12 @@ async def _scan_async(
             task = progress.add_task("lookups", total=total)
             async for result in runner.run(indicators):
                 results.append(result)
+                if result.status == SourceStatus.SKIPPED_NO_KEY:
+                    continue
                 progress.console.print(_result_row(result, ind_width))
                 progress.advance(task)
         return results
+
+
+app.add_typer(config_app, name="config")
+app.command("setup")(setup_cmd)

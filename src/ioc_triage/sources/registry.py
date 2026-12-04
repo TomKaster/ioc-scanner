@@ -9,14 +9,16 @@ from importlib.metadata import entry_points
 
 import httpx
 
-from ioc_triage.sources.base import Source
+from ioc_triage.sources.base import Source, SourceOptions
 from ioc_triage.sources.internetdb import InternetDB
+from ioc_triage.sources.virustotal import VirusTotal
 
 log = logging.getLogger(__name__)
 
 ENTRY_POINT_GROUP = "ioc_triage.sources"
 
-BUILTIN_SOURCES: tuple[type[Source], ...] = (InternetDB,)
+# Order matters for display only; the runner queues every source at once.
+BUILTIN_SOURCES: tuple[type[Source], ...] = (VirusTotal, InternetDB)
 
 
 def plugin_sources() -> list[type[Source]]:
@@ -54,10 +56,11 @@ def build_sources(
     keys: Mapping[str, str | None] | None = None,
     *,
     classes: list[type[Source]] | None = None,
+    options: SourceOptions | None = None,
 ) -> list[Source]:
     """Instantiate every source with its key (looked up by ``key_setting``)."""
     keys = keys or {}
     return [
-        cls(client, keys.get(cls.key_setting) if cls.key_setting else None)
+        cls(client, keys.get(cls.key_setting) if cls.key_setting else None, options)
         for cls in (classes if classes is not None else available_sources())
     ]

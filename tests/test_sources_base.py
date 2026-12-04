@@ -65,7 +65,7 @@ def test_plugins_loaded_and_bad_ones_skipped(
     ]
     monkeypatch.setattr(registry, "entry_points", lambda group: eps)
     classes = registry.available_sources()
-    assert classes == [InternetDB, Plugin]
+    assert classes == [*registry.BUILTIN_SOURCES, Plugin]
     assert all(issubclass(c, Source) for c in classes)
     text = caplog.text
     assert "broken" in text and "notasource" in text and "already in use" in text
@@ -73,4 +73,4 @@ def test_plugins_loaded_and_bad_ones_skipped(
 
 def test_no_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry, "entry_points", lambda group: [])
-    assert registry.available_sources() == [InternetDB]
+    assert registry.available_sources() == list(registry.BUILTIN_SOURCES)

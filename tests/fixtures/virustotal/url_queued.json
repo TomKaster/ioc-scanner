@@ -1,0 +1,1 @@
+{"data": {"id": "a7d1c2f52e4dbe46f1b3f1e5c8a90b0d2f9a6a8b1c2d3e4f5a6b7c8d9e0f1a2b", "type": "url", "links": {"self": "https://www.virustotal.com/api/v3/urls/a7d1c2f52e4dbe46f1b3f1e5c8a90b0d2f9a6a8b1c2d3e4f5a6b7c8d9e0f1a2b"}, "attributes": {"url": "http://evil.example.com/a", "last_final_url": "http://evil.example.com/a", "reputation": 0, "tags": [], "last_analysis_stats": {}}}}

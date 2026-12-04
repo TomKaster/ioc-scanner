@@ -153,7 +153,7 @@ class Runner:
                 result = await self._lookup(state, ind)
             except Exception as exc:  # a buggy parser must not take the run down
                 result = self._error(state.source, ind, f"internal error: {exc!r}")
-            out.put_nowait(result)
+            out.put_nowait(state.source.finish(ind, result))
 
     async def _lookup(self, state: _SourceState, ind: Indicator) -> SourceResult:
         source = state.source
@@ -222,7 +222,7 @@ class Runner:
 
     async def _from_cache(self, source: Source, ind: Indicator) -> SourceResult | None:
         assert self.cache is not None
-        entry = await self.cache.get(source.name, ind.type, ind.value)
+        entry = await self.cache.get(source.name, ind.type, source.query_value(ind))
         if entry is None:
             return None
         if entry.status == SourceStatus.NOT_FOUND:
@@ -242,7 +242,7 @@ class Runner:
         if self.cache is None:
             return
         ttl = source.ttl.hit if status == SourceStatus.OK else source.ttl.not_found
-        await self.cache.put(source.name, ind.type, ind.value, status, raw, ttl)
+        await self.cache.put(source.name, ind.type, source.query_value(ind), status, raw, ttl)
 
     async def _consume_quota(self, state: _SourceState) -> bool:
         limit = state.source.rate.per_day

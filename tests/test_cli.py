@@ -148,7 +148,7 @@ def test_bare_text_routes_to_scan(scan_env: respx.MockRouter) -> None:
     result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     assert "3 indicator(s), 2 lookup(s) via Shodan InternetDB" in result.output
-    assert "No source for these yet: 1 domain" in result.output
+    assert "Skipped (no API key): VirusTotal" in result.output
     assert "ports 53, 443" in result.output
     assert "not seen" in result.output
     assert "2 result(s): 1 found, 1 not seen; 0 from cache" in result.output

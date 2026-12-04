@@ -4,15 +4,22 @@ a socket connection fails the test. HTTP sources are tested with respx, which ne
 The one exception is a literal loopback address: on Windows, asyncio's event loop builds its
 self-pipe with ``socket.socketpair()``, which connects to 127.0.0.1. DNS stays blocked, so a
 loopback exception can't be used to reach anything else.
+
+Settings are hermetic too: every test runs in an empty temp directory (no .env), with a config
+file path that doesn't exist, a temp database, no API keys from the environment, and an
+in-memory keyring, so real keys on the developer's machine can never reach a test.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import socket
+from pathlib import Path
 from typing import Any
 
 import pytest
+
+from ioc_triage import config
 
 
 class NetworkAccessError(RuntimeError):
@@ -54,3 +61,58 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket.socket, "connect_ex", _guarded_connect_ex)
     monkeypatch.setattr(socket, "create_connection", _blocked)
     monkeypatch.setattr(socket, "getaddrinfo", _blocked)
+
+
+class FakeKeyring:
+    """In-memory stand-in for the ``keyring`` module."""
+
+    class errors:
+        class PasswordDeleteError(Exception):
+            pass
+
+    def __init__(self) -> None:
+        self.store: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service: str, user: str) -> str | None:
+        return self.store.get((service, user))
+
+    def set_password(self, service: str, user: str, value: str) -> None:
+        self.store[(service, user)] = value
+
+    def delete_password(self, service: str, user: str) -> None:
+        if (service, user) not in self.store:
+            raise self.errors.PasswordDeleteError(user)
+        del self.store[(service, user)]
+
+
+@pytest.fixture(autouse=True)
+def fake_keyring(monkeypatch: pytest.MonkeyPatch) -> FakeKeyring:
+    fake = FakeKeyring()
+    monkeypatch.setattr(config, "_keyring", lambda: fake)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def hermetic_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.chdir(home)
+    for spec in config.KEYS:
+        monkeypatch.delenv(spec.setting, raising=False)
+    for name in ("IOC_TRIAGE_RULES", "IOC_TRIAGE_ALLOWLIST", "IOC_TRIAGE_FULL_URLS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(config.CONFIG_ENV_VAR, str(home / "config.toml"))
+    monkeypatch.setenv("IOC_TRIAGE_DB", str(home / "ioc-triage.sqlite3"))
+    return home
+
+
+@pytest.fixture
+def cache(tmp_path: Path) -> Any:
+    """A real SQLite cache in a temp file."""
+    from ioc_triage.engine.cache import Cache
+    from ioc_triage.storage import Database
+
+    db = Database(tmp_path / "cache.sqlite3")
+    yield Cache(db)
+    db.close()

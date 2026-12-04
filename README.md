@@ -4,8 +4,9 @@ Paste an alert, email headers or a log snippet; get every indicator (hashes, IPs
 URLs, emails) extracted and, in later milestones, checked against several free threat-intel
 sources at once, with one verdict per indicator, ready to paste into a ticket.
 
-> **Status: pre-alpha.** Indicator extraction and IP lookups in Shodan InternetDB (no key
-> needed) work today. More sources, verdicts, exports and the desktop GUI are still being built.
+> **Status: pre-alpha.** Indicator extraction, key management and lookups in VirusTotal and
+> Shodan InternetDB work today. More sources, verdicts, exports and the desktop GUI are still
+> being built.
 
 - A personal, open-source tool. **Bring your own free API keys**; you are responsible for
   following each source's terms. It works with **zero keys**: extraction runs fully offline.
@@ -52,6 +53,26 @@ Extraction refangs common defanging (`hxxp`, `[.]`, `(.)`, `(dot)`, `[@]`, `[at]
 validates domains against the Public Suffix List (bundled snapshot, no network), drops
 private and reserved IPs, and adds derived indicators: an email's domain and a URL's host.
 
+## API keys
+
+Every key is optional; sources without one are skipped. Run `triage setup` to go through
+each source: it can open the signup page, reads the key without echoing it, and stores it in
+your OS keyring (needs the `[keyring]` extra: `uv tool install "ioc-triage[keyring]"`).
+
+```sh
+triage setup               # guided, one source at a time
+triage config show         # each source, key status (masked) and where it comes from
+triage config set-key vt   # or: abuseipdb, abusech (URLhaus + MalwareBazaar), greynoise
+triage config delete-key vt
+```
+
+Keys are read from, highest priority first: environment variables (`VT_API_KEY`,
+`ABUSEIPDB_API_KEY`, `ABUSECH_AUTH_KEY`, `GREYNOISE_API_KEY`), a `.env` file in the current
+directory (see `.env.example`), `config.toml` in your user config folder, then the keyring.
+
+URLs are sent to sources without their query string and fragment, which often carry tokens or
+email addresses. `--full-urls` (or `full_urls = true` in config.toml) sends them whole.
+
 ## Local data
 
 Lookup answers are cached in a SQLite database so repeat scans are instant and free quotas
@@ -69,6 +90,7 @@ the sources' answers; treat it as alert data.
 
 | Source | Key | Indicators | Terms |
 |---|---|---|---|
+| VirusTotal | `VT_API_KEY` | hashes, IPs, domains, URLs | Free key: 4/min, 500/day. Non-commercial use only; every lookup is added to VirusTotal's dataset |
 | Shodan InternetDB | none | IPv4, IPv6 | Free for non-commercial use only |
 
 ## Development
