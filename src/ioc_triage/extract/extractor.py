@@ -44,6 +44,14 @@ def _psl() -> tldextract.TLDExtract:
     return tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, fallback_to_snapshot=True)
 
 
+def registrable_domain(domain: str) -> str | None:
+    """``a.b.example.co.uk`` -> ``example.co.uk``, using the bundled PSL snapshot only."""
+    parts = _psl()(domain)
+    if not parts.domain or not parts.suffix:
+        return None
+    return f"{parts.domain}.{parts.suffix}".lower()
+
+
 # --- Allowlist --------------------------------------------------------------------------------
 
 

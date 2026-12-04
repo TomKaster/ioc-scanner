@@ -221,7 +221,7 @@ def _result_row(result: SourceResult, ind_width: int) -> Table:
     row.add_column(overflow="fold")
     detail = Text(result.summary or result.error or "")
     if result.queried_as:
-        detail.append(" (queried as stripped URL)", style="dim")
+        detail.append(f" (queried as {result.queried_as})", style="dim")
     if result.from_cache:
         detail.append(" (cached)", style="dim")
     row.add_row(

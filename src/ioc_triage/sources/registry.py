@@ -9,8 +9,13 @@ from importlib.metadata import entry_points
 
 import httpx
 
+from ioc_triage.sources.abuseipdb import AbuseIPDB
 from ioc_triage.sources.base import Source, SourceOptions
+from ioc_triage.sources.greynoise import GreyNoise
 from ioc_triage.sources.internetdb import InternetDB
+from ioc_triage.sources.malwarebazaar import MalwareBazaar
+from ioc_triage.sources.rdap import RDAP
+from ioc_triage.sources.urlhaus import URLhaus
 from ioc_triage.sources.virustotal import VirusTotal
 
 log = logging.getLogger(__name__)
@@ -18,7 +23,15 @@ log = logging.getLogger(__name__)
 ENTRY_POINT_GROUP = "ioc_triage.sources"
 
 # Order matters for display only; the runner queues every source at once.
-BUILTIN_SOURCES: tuple[type[Source], ...] = (VirusTotal, InternetDB)
+BUILTIN_SOURCES: tuple[type[Source], ...] = (
+    VirusTotal,
+    AbuseIPDB,
+    URLhaus,
+    MalwareBazaar,
+    RDAP,
+    GreyNoise,
+    InternetDB,
+)
 
 
 def plugin_sources() -> list[type[Source]]:

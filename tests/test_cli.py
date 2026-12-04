@@ -138,20 +138,28 @@ def scan_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[respx.
     monkeypatch.setenv("IOC_TRIAGE_DB", str(tmp_path / "cache.sqlite3"))
     hit = json.loads((FIXTURES / "8.8.8.8.json").read_text(encoding="utf-8"))
     miss = json.loads((FIXTURES / "not_found.json").read_text(encoding="utf-8"))
+    fixtures = FIXTURES.parent
+    bootstrap = json.loads((fixtures / "rdap" / "dns_bootstrap.json").read_text(encoding="utf-8"))
+    example = json.loads((fixtures / "rdap" / "example.com.json").read_text(encoding="utf-8"))
+    gn_miss = json.loads((fixtures / "greynoise" / "not_observed.json").read_text(encoding="utf-8"))
     with respx.mock(assert_all_called=False) as router:
         router.get("https://internetdb.shodan.io/8.8.8.8").respond(200, json=hit)
         router.get("https://internetdb.shodan.io/45.33.32.157").respond(404, json=miss)
+        router.get(url__startswith="https://api.greynoise.io/").respond(404, json=gn_miss)
+        router.get("https://data.iana.org/rdap/dns.json").respond(200, json=bootstrap)
+        router.get("https://rdap.verisign.com/com/v1/domain/example.com").respond(200, json=example)
         yield router
 
 
 def test_bare_text_routes_to_scan(scan_env: respx.MockRouter) -> None:
     result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
-    assert "3 indicator(s), 2 lookup(s) via Shodan InternetDB" in result.output
-    assert "Skipped (no API key): VirusTotal" in result.output
+    assert "3 indicator(s), 5 lookup(s) via RDAP, GreyNoise, Shodan InternetDB" in result.output
+    assert "Skipped (no API key): VirusTotal, AbuseIPDB, URLhaus" in result.output
+    assert "(queried as example.com)" in result.output
     assert "ports 53, 443" in result.output
     assert "not seen" in result.output
-    assert "2 result(s): 1 found, 1 not seen; 0 from cache" in result.output
+    assert "5 result(s): 2 found, 3 not seen; 0 from cache" in result.output
 
 
 def test_second_scan_served_from_cache(scan_env: respx.MockRouter) -> None:
@@ -159,7 +167,7 @@ def test_second_scan_served_from_cache(scan_env: respx.MockRouter) -> None:
     calls = scan_env.calls.call_count
     result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
-    assert "2 from cache" in result.output
+    assert "5 from cache" in result.output
     assert "(cached)" in result.output
     assert scan_env.calls.call_count == calls
 
@@ -169,7 +177,7 @@ def test_refresh_bypasses_cache(scan_env: respx.MockRouter) -> None:
     calls = scan_env.calls.call_count
     result = runner.invoke(app, ["--refresh", SCAN_TEXT], env={"COLUMNS": "200"})
     assert "0 from cache" in result.output
-    assert scan_env.calls.call_count == calls + 2
+    assert scan_env.calls.call_count == calls + 5
 
 
 def test_no_cache_creates_no_db(scan_env: respx.MockRouter, tmp_path: Path) -> None:
@@ -181,13 +189,12 @@ def test_no_cache_creates_no_db(scan_env: respx.MockRouter, tmp_path: Path) -> N
 def test_scan_json(scan_env: respx.MockRouter) -> None:
     result = runner.invoke(app, ["scan", "--json", SCAN_TEXT])
     assert result.exit_code == 0, result.output
-    data = {d["indicator"]["value"]: d for d in json.loads(result.output)}
-    assert data["8.8.8.8"]["status"] == "ok"
-    assert data["8.8.8.8"]["source"] == "internetdb"
-    assert {"source": "internetdb", "name": "ports", "value": [53, 443]} in data["8.8.8.8"][
-        "signals"
-    ]
-    assert data["45.33.32.157"]["status"] == "not_found"
+    data = {(d["source"], d["indicator"]["value"]): d for d in json.loads(result.output)}
+    hit = data[("internetdb", "8.8.8.8")]
+    assert hit["status"] == "ok"
+    assert {"source": "internetdb", "name": "ports", "value": [53, 443]} in hit["signals"]
+    assert data[("internetdb", "45.33.32.157")]["status"] == "not_found"
+    assert data[("virustotal", "8.8.8.8")]["status"] == "skipped_no_key"
 
 
 def test_bare_file_option_routes_to_scan(scan_env: respx.MockRouter, tmp_path: Path) -> None:
@@ -195,7 +202,7 @@ def test_bare_file_option_routes_to_scan(scan_env: respx.MockRouter, tmp_path: P
     path.write_text("from 8.8.8.8", encoding="utf-8")
     result = runner.invoke(app, ["-f", str(path)])
     assert result.exit_code == 0, result.output
-    assert "1 result(s)" in result.output
+    assert "2 result(s)" in result.output
 
 
 def test_scan_no_indicators(scan_env: respx.MockRouter) -> None:
@@ -205,9 +212,11 @@ def test_scan_no_indicators(scan_env: respx.MockRouter) -> None:
 
 
 def test_scan_no_supported_indicators(scan_env: respx.MockRouter) -> None:
-    result = runner.invoke(app, ["evil[.]example[.]com"])
+    # Hashes need keyed sources only (VirusTotal, URLhaus, MalwareBazaar).
+    result = runner.invoke(app, ["44d88612fea8a8f36de82e1278abb02f"])
     assert result.exit_code == 0, result.output
     assert "0 lookup(s)" in result.output
+    assert "Skipped (no API key): VirusTotal, URLhaus, MalwareBazaar" in result.output
     assert scan_env.calls.call_count == 0
 
 
@@ -233,4 +242,4 @@ def test_count_line_order_is_fixed(scan_env: respx.MockRouter) -> None:
     # Two warm runs: the second is served from the cache in whatever order tasks finish.
     for _ in range(2):
         result = runner.invoke(app, [SCAN_TEXT], env={"COLUMNS": "200"})
-        assert "2 result(s): 1 found, 1 not seen;" in result.output
+        assert "5 result(s): 2 found, 3 not seen;" in result.output

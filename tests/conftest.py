@@ -6,8 +6,9 @@ self-pipe with ``socket.socketpair()``, which connects to 127.0.0.1. DNS stays b
 loopback exception can't be used to reach anything else.
 
 Settings are hermetic too: every test runs in an empty temp directory (no .env), with a config
-file path that doesn't exist, a temp database, no API keys from the environment, and an
-in-memory keyring, so real keys on the developer's machine can never reach a test.
+file path that doesn't exist, a temp database and cache folder, no API keys from the
+environment, and an in-memory keyring, so real keys and data on the developer's machine can
+never reach a test (and tests never write to the real data or cache folders).
 """
 
 from __future__ import annotations
@@ -104,6 +105,7 @@ def hermetic_home(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(config.CONFIG_ENV_VAR, str(home / "config.toml"))
     monkeypatch.setenv("IOC_TRIAGE_DB", str(home / "ioc-triage.sqlite3"))
+    monkeypatch.setenv("IOC_TRIAGE_CACHE_DIR", str(home / "cache"))
     return home
 
 

@@ -4,9 +4,8 @@ Paste an alert, email headers or a log snippet; get every indicator (hashes, IPs
 URLs, emails) extracted and, in later milestones, checked against several free threat-intel
 sources at once, with one verdict per indicator, ready to paste into a ticket.
 
-> **Status: pre-alpha.** Indicator extraction, key management and lookups in VirusTotal and
-> Shodan InternetDB work today. More sources, verdicts, exports and the desktop GUI are still
-> being built.
+> **Status: pre-alpha.** Indicator extraction, key management and lookups in seven sources
+> work today. Verdicts, exports, local file hashing and the desktop GUI are still being built.
 
 - A personal, open-source tool. **Bring your own free API keys**; you are responsible for
   following each source's terms. It works with **zero keys**: extraction runs fully offline.
@@ -83,7 +82,8 @@ cached). It lives in your user data folder:
 - macOS: `~/Library/Application Support/ioc-triage/ioc-triage.sqlite3`
 - Linux: `~/.local/share/ioc-triage/ioc-triage.sqlite3`
 
-Set `IOC_TRIAGE_DB` to use another file. The database holds the indicators you looked up and
+Set `IOC_TRIAGE_DB` to use another file. The RDAP bootstrap (which registry serves which TLD)
+is kept for 24 hours in your user cache folder (`IOC_TRIAGE_CACHE_DIR` overrides it). The database holds the indicators you looked up and
 the sources' answers; treat it as alert data.
 
 ## Sources
@@ -91,6 +91,11 @@ the sources' answers; treat it as alert data.
 | Source | Key | Indicators | Terms |
 |---|---|---|---|
 | VirusTotal | `VT_API_KEY` | hashes, IPs, domains, URLs | Free key: 4/min, 500/day. Non-commercial use only; every lookup is added to VirusTotal's dataset |
+| AbuseIPDB | `ABUSEIPDB_API_KEY` | IPv4, IPv6 | Free key: 1,000 checks/day |
+| URLhaus | `ABUSECH_AUTH_KEY` | URLs, domains, IPv4, MD5, SHA256 | Fair use; heavy use can bring a block of up to 72h. Commercial use may need a Spamhaus subscription |
+| MalwareBazaar | `ABUSECH_AUTH_KEY` | MD5, SHA1, SHA256 | Same key and terms as URLhaus |
+| RDAP | none | domains (registration date, registrar) | Per-registry limits. Some TLDs (de, cn, jp, ru, it, es, io, co, ...) have no RDAP: "age unknown" |
+| GreyNoise Community | `GREYNOISE_API_KEY` (optional) | IPv4 | About 10 lookups/day without a key; a free key (business email only) gives 50/week |
 | Shodan InternetDB | none | IPv4, IPv6 | Free for non-commercial use only |
 
 ## Development

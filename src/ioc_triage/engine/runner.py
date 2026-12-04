@@ -26,6 +26,7 @@ from ioc_triage.sources.base import (
     Source,
     SourceError,
     Transient,
+    Unsupported,
 )
 
 Bucket = TokenBucket | UnlimitedBucket
@@ -180,6 +181,10 @@ class Runner:
                 await self._store(source, ind, SourceStatus.NOT_FOUND, None)
                 result = source.not_found_result(ind)
                 return result.model_copy(update={"fetched_at": utc_now()})
+            except Unsupported as exc:
+                return self._result(
+                    source, ind, SourceStatus.UNSUPPORTED, summary=str(exc) or "unsupported"
+                )
             except QuotaExhausted as exc:
                 await self._exhaust_quota(state, str(exc))
                 return self._stopped(state, ind)

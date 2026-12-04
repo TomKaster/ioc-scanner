@@ -49,6 +49,11 @@ class QuotaExhausted(SourceError):
     """The source's daily (or longer) quota is used up. The rest of the run skips the source."""
 
 
+class Unsupported(SourceError):
+    """The source can't answer for this particular indicator (an RDAP TLD with no RDAP
+    service). Becomes status ``unsupported`` with the message as the summary. Not cached."""
+
+
 class Transient(SourceError):
     """Timeout, connection failure or 5xx. Retried with backoff."""
 
@@ -169,6 +174,16 @@ class Source(ABC):
         """GET ``url`` and map the outcome onto the typed errors."""
         try:
             resp = await self.client.get(url, **kwargs)
+        except httpx.TimeoutException as exc:
+            raise Transient(f"timed out: {exc.__class__.__name__}") from exc
+        except httpx.TransportError as exc:
+            raise Transient(f"connection failed: {exc}") from exc
+        return raise_for_status(resp)
+
+    async def _post_form(self, url: str, form: dict[str, str], **kwargs: Any) -> RawResponse:
+        """POST a form and map the outcome onto the typed errors."""
+        try:
+            resp = await self.client.post(url, data=form, **kwargs)
         except httpx.TimeoutException as exc:
             raise Transient(f"timed out: {exc.__class__.__name__}") from exc
         except httpx.TransportError as exc:
