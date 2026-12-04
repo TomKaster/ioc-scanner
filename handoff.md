@@ -1,0 +1,233 @@
+# IOC Triage Workbench: Handoff
+
+_Last updated: 2026-12-04. This file is the source of truth for new sessions. Read all of it before writing code._
+
+## Status
+- **M0 and M1 are done (2026-12-04).** `uv run pytest` passes (186 tests); `ruff check`, `ruff format --check` and `mypy` are clean. M0 and M1 are committed on `main` (`652adcc`). There is no remote yet, so nothing is pushed.
+- **Next step: M2** (engine and first source): the rest of the models, the SQLite cache, the token bucket and the runner, with InternetDB as the first source. See section 4.
+- Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
+
+### What M0/M1 built
+- **M0:** `pyproject.toml` (hatchling, src layout, version from `src/ioc_triage/__init__.py`, scripts `triage` and `triage-gui`, extras `gui` and `keyring`, a `dev` dependency group, ruff/pytest/mypy config), `uv.lock`, MIT `LICENSE`, `.gitignore` (ignores `.env*` except `.env.example`), `.env.example`, a README stub, and `.github/workflows/ci.yml` (3 OSes × Python 3.11 to 3.13: `uv sync --locked`, ruff, format check, mypy, pytest, `triage --version`). CI has not run yet because there is no remote.
+- `triage-gui` is a stub (`gui/app.py`): it says the `[gui]` extra is needed, or that the GUI arrives in M8, and exits 1.
+- **M1:** `models.py` (`IndicatorType`, a frozen `Indicator` with `type`/`value`/`original`/`derived_from`), and `extract/`:
+  - `refang.py`: `hxxp(s)`, `fxp`, `[.]`/`(.)`/`{.}`, `[dot]`, `[@]`/`[at]`, `[:]`, `[://]`, `[/]`, `\.`. `refang_with_map` maps every output character back to the original, so `original` is the text exactly as written.
+  - `patterns.py`: loose candidate regexes, plus `strip_trailing`, which trims trailing punctuation and closing brackets with no matching opener.
+  - `extractor.py`: `extract(text, allowlist=..., derived=True)` and `Allowlist`.
+    - Order: URLs, emails, IPv6, IPv4, hashes, domains. Each accepted span is blanked, so a domain, hash or filename inside a URL or an email is never reported as a direct indicator.
+    - IPs must be `is_global` and not multicast. IPv4-mapped IPv6 becomes IPv4. IPv6 zone ids are dropped from `value`.
+    - Domains are IDNA-encoded and must have a registrable domain under an ICANN suffix in tldextract's bundled snapshot. `suffix_list_urls=()` and `cache_dir=None` mean no network access and no cache writes.
+    - Derived indicators come after direct ones, and a direct indicator wins a dedupe. The first `original` is kept.
+- **CLI:** `triage extract TEXT | -f FILE | -f - | stdin`, with `--json`, `--allow/-a` (repeatable: domain suffix, IP or CIDR), `--allowlist FILE` and `--no-derived`. Files with a UTF-16 BOM (what PowerShell `>` writes) are decoded. `--json` uses `ensure_ascii` so it is safe on any Windows code page. Table cells are `rich.text.Text`, so `[at]` is not read as Rich markup.
+- **Tests:** `tests/conftest.py` blocks every socket connection in all tests (autouse). Also `test_refang.py`, `test_extract.py` and `test_cli.py`.
+
+### Decisions made while building M1 (no need to revisit unless the user asks)
+- **Filename-like TLDs:** real TLDs that are also file extensions are listed in `FILENAME_LIKE_TLDS` (`zip`, `mov`, `py`, `sh`, `md`, `rs`, `pl`, `app`, `one`, ...). A bare match such as `invoice.zip` is dropped unless it was defanged (`evil[.]zip`) or is a URL host or email domain.
+- Hashes made of one repeated character (`000…0`) are dropped. Hex runs inside longer alphanumeric runs are never split into hashes.
+- Email values are lowercased whole, including the local part.
+- The allowlist also accepts IPs and CIDRs. A URL or email whose host or domain is allowlisted is dropped together with its derived indicator.
+- For M2: the plan wants a bare `triage "text"` to run lookups, while `extract` is a subcommand. The Typer app uses `no_args_is_help` and a callback, so M2 needs a default command (for example `triage scan` plus routing of a bare argument) that doesn't clash with subcommand names.
+
+## Ground rules for new sessions
+- Follow the plan below. Don't reopen decisions in section 5 unless the user asks.
+- **Front ends: a CLI (Typer) and a PySide6 desktop GUI. No web UI, no hosted version.** The user rejected both.
+- Each user brings their own keys. The tool must work with **zero keys**: extraction works offline, InternetDB, RDAP and keyless GreyNoise need no key, and sources without a key are skipped.
+- Never make live API calls in tests or CI (use respx). Never commit API keys; ship `.env.example`.
+- The API facts table was checked against the vendors' docs on 2026-12-04. Re-check a source's docs before building its plugin if anything looks off. Facts marked "from memory" (VirusTotal upload endpoints) **must be verified before M7**.
+- Work milestone by milestone. Each one ends with something runnable and with tests passing.
+
+## Done criteria for M0 and M1
+- **M0:**
+  - `pyproject.toml` (hatchling, src layout, Python >=3.11, entry points `triage` and `triage-gui`, extras `gui` and `keyring`), MIT LICENSE, `.gitignore`, `.env.example`, a README stub, ruff and pytest config.
+  - GitHub Actions matrix: Windows, macOS and Linux × Python 3.11 to 3.13.
+  - `uv run triage --version` works and `uv run pytest` passes.
+- **M1:**
+  - `ioc_triage/extract/` with refang, patterns and extractor.
+  - `Indicator` model in `models.py`.
+  - Private and reserved IPs are dropped. Allowlist with suffix matching. PSL validation through tldextract with its bundled snapshot and **no network access**.
+  - Email domains and URL hosts become derived indicators. URLs keep their full form in `value`; query and fragment are stripped only when sent to a source (decision 5).
+  - `triage extract "text"`, `triage extract -f file`, and a `--json` flag.
+  - A thorough test corpus: defanged forms, filenames that look like domains, `1.2.3.4.5`, IPv6, hashes inside longer hex strings, trailing punctuation, deduplication.
+
+---
+
+# Approved plan (copied from the planning session)
+
+## Context
+This replaces a single-source VirusTotal script (certutil, then a hash lookup, then raw JSON). The gap it fills: analysts with no SOAR platform who paste an alert, email headers or a log snippet and want every indicator checked against several free intel sources at once. The output is one verdict per indicator, with reasons, ready to paste into a ticket. It's a local, one-command-install tool with a CLI and a **native desktop GUI (PySide6)** over one core library. Decided: it's a personal, open-source tool. Each user brings their own free keys and is responsible for each source's terms, and the README says so plainly. The browser UI and a hosted version were rejected: a hosted version would send pasted alert text to a server, and VirusTotal's terms forbid running a service on a free key. The project folder is empty, so this is a new build (Python 3.12.3 is on this machine; uv and pipx are not installed yet).
+
+## API facts checked today (2026-12-04)
+| Source | Endpoint and auth | Free limits and terms | Notes for our code |
+|---|---|---|---|
+| **VirusTotal v3** | `https://www.virustotal.com/api/v3`, header `x-apikey`. `GET /files/{md5,sha1,sha256}`, `/ip_addresses/{ip}`, `/domains/{d}`, `/urls/{id}` | 4 requests/min, 500/day; the daily quota resets at 00:00 UTC. **Terms: the public key must not be used in commercial products or in business workflows that don't contribute files.** Every queried IoC is added to VT's dataset. | URL id = `urlsafe_b64encode(url).rstrip("=")` (confirmed). Stats are in `data.attributes.last_analysis_stats` (`malicious`, `suspicious`, `harmless`, `undetected`, ...). Domains have `creation_date`, which works as a fallback for RDAP. Errors are `{"error":{"code","message"}}`. **Match on `code`**: 401 is `WrongCredentialsError`/`AuthenticationRequiredError`/`UserNotActiveError`; 403 is `ForbiddenError`; 404 is `NotFoundError` ("not seen"); 429 is `QuotaExceededError` (per minute or per day) or `TooManyRequestsError`; 503/504 are transient. |
+| **AbuseIPDB v2** | `GET https://api.abuseipdb.com/api/v2/check?ipAddress=&maxAgeInDays=90`, headers `Key` and `Accept: application/json` (without `Accept` the response is HTML) | 1,000 checks/day | Fields: `abuseConfidenceScore`, `totalReports`, `isWhitelisted` (can be null), `isTor`, `usageType`, `lastReportedAt`. Returns `Retry-After` and `X-RateLimit-Remaining`/`-Reset` headers. Errors are `{"errors":[{detail,status}]}`. |
+| **URLhaus** | `POST https://urlhaus-api.abuse.ch/v1/url/` (form field `url`), `/v1/host/` (`host`), `/v1/payload/` (`md5_hash`/`sha256_hash`). Header `Auth-Key`, free key from auth.abuse.ch | No published number; "fair use". Unusually heavy use can bring a block of up to 72 hours. Commercial use may need a paid Spamhaus subscription. | `query_status`: `ok`, `no_results`, `invalid_*`. Fields: `url_status` (online/offline), `threat`, `tags`, `blacklists`. |
+| **MalwareBazaar** | `POST https://mb-api.abuse.ch/api/v1/`, form `query=get_info&hash=`. Header `Auth-Key` (same key) | Same as URLhaus | The docs conflict on whether MD5/SHA1 are accepted; a test will settle it. `query_status`: `ok`/`hash_not_found`/`illegal_hash`. Fields: `signature`, `tags`, `first_seen`, `file_type`. |
+| **Shodan InternetDB** | `GET https://internetdb.shodan.io/{ip}`, no key | No published rate limit. Data updates weekly. **Free for non-commercial use only.** | Tested: a 404 returns `{"detail":"No information available"}`, which is "not seen", not an error. Fields: `ports`, `hostnames`, `tags`, `vulns`, `cpes`. |
+| **GreyNoise Community** | `GET https://api.greynoise.io/v3/community/{ip}`, header `key` (optional). IPv4 only | Without a key: about 10/day (the docs say 10 in one place and 100 in another). Free key: 50/week, and **only for accounts with a business email** (no Gmail and similar). | A 404 means "not observed", with `noise:false, riot:false`. Fields: `classification`, `name`, `riot`, `last_seen`. |
+| **RDAP** | IANA bootstrap `https://data.iana.org/rdap/dns.json` maps the TLD to a base URL; then `GET {base}domain/{name}`. Tested on `.com` with Verisign. | Per-registry limits | `events[eventAction=="registration"].eventDate` (tested). **Tested gap:** de, cn, jp, ru, it, es, io and co have no RDAP. Fallback is VT `creation_date`, otherwise "age unknown". rdap.org refused automated fetches, so we use the IANA bootstrap directly and cache it for 24h. |
+
+## 1. Stack
+- **Core:** Python 3.11+, **httpx (async)** with one shared `AsyncClient`, and **Pydantic v2** models. They are used for validation, JSON export and the web layer.
+- **CLI:** **Typer**, with **Rich** for tables and live progress. Progress matters: VT's 4/min limit makes a 20-indicator paste take minutes.
+- **Desktop GUI:** **PySide6 (Qt 6)** as an optional extra (`ioc-triage[gui]`, command `triage-gui`), so the CLI install stays light.
+  - It works on Windows, macOS and Linux, and Qt's model/view table suits a list of results that fills in row by row.
+  - Async approach: the asyncio engine runs on a worker `QThread` with its own event loop and sends each result to the window through Qt signals. That avoids depending on qasync.
+  - No network port is opened, so there's no localhost attack surface.
+  - A standalone Windows .exe via PyInstaller is a later option.
+- **Storage:** stdlib `sqlite3`, run through `asyncio.to_thread`, with WAL mode. That means no ORM and no aiosqlite dependency. The DB lives under the `platformdirs` user data dir.
+- **Config:** `pydantic-settings` reads env vars, then a `.env` file, then a TOML file in the `platformdirs` user config dir. **`keyring`** is an optional extra (`ioc-triage[keyring]`) and is read last.
+- **Extraction helpers:** stdlib `ipaddress` for IPs and private/reserved filtering, and **`tldextract` with its bundled snapshot, network disabled** to validate domains against the Public Suffix List. That cuts false positives like `file.exe` or `config.json`.
+- **Rate limiting:** a small in-house async token bucket per source, plus a daily quota counter kept in SQLite. Backoff uses `Retry-After` when present, otherwise exponential with jitter, capped.
+- **Dev tooling:** uv, hatchling, pytest, pytest-asyncio, **respx**, ruff, and mypy (non-strict). GitHub Actions runs on Windows, macOS and Linux with Python 3.11 to 3.13.
+
+## 2. Repo layout and plugin interface
+```
+ioc-triage/
+  pyproject.toml           # [project.scripts] triage = "ioc_triage.cli:app"
+  .env.example  README.md  LICENSE  rules.example.toml
+  src/ioc_triage/
+    models.py              # Indicator, SourceResult, Signal, Verdict, Run
+    extract/  refang.py  patterns.py  extractor.py   # text -> list[Indicator]
+    sources/  base.py  registry.py  virustotal.py  abuseipdb.py
+              urlhaus.py  malwarebazaar.py  internetdb.py  greynoise.py  rdap.py
+    engine/   runner.py  ratelimit.py  cache.py      # orchestrates lookups
+    verdict/  rules.py  default_rules.toml  scorer.py
+    export/   markdown.py  text.py  csv_.py  json_.py  (stix.py later)
+    hashing.py             # streaming hashlib md5/sha1/sha256
+    config.py  storage.py  # settings + SQLite schema/migrations
+    cli.py
+    gui/  app.py (entry)  main_window.py  results_model.py (QAbstractTableModel)
+          detail_pane.py  settings_dialog.py  history_panel.py  worker.py (QThread + asyncio)
+  tests/  fixtures/ (recorded JSON per source)  test_extract.py  test_refang.py
+          test_sources_*.py (respx)  test_verdict.py  test_cache.py  test_ratelimit.py
+          test_cli.py  test_gui.py (pytest-qt, model + worker only)
+```
+
+**Source interface** (`sources/base.py`):
+```python
+class Source(ABC):
+    name: ClassVar[str]                      # "virustotal"
+    supports: ClassVar[frozenset[IndicatorType]]
+    key_setting: ClassVar[str | None]        # "VT_API_KEY", None if keyless
+    rate: ClassVar[RateLimit]                # per_minute, per_day (None = unlimited)
+    ttl: ClassVar[TTLPolicy]                 # hit / not_found TTLs
+
+    def __init__(self, client: httpx.AsyncClient, api_key: str | None): ...
+    def enabled(self) -> bool                # False if key required but missing
+    async def fetch(self, ind: Indicator) -> RawResponse   # HTTP only; raises SourceError subclasses
+    def parse(self, ind: Indicator, raw: RawResponse) -> SourceResult  # pure: raw JSON -> status + signals
+```
+- `fetch` and `parse` are separate so parsing can be tested from fixtures with no HTTP. It also lets a cache hit be parsed again after the rules or the parser change.
+- Errors are typed: `AuthError` (401/403), `NotFound` (turned into status `not_found` with no error), `RateLimited(retry_after)`, `Transient` (timeout, 5xx), `BadInput`.
+- The runner owns retries and backoff. Sources never sleep.
+- Built-in sources are listed in `registry.py`. Third-party sources load from the entry-point group `ioc_triage.sources`. That costs a few lines now and gives an extension point later.
+- A source with no key is reported as `skipped (no key)` and the run continues.
+
+**Runner flow:**
+1. Extract the indicators and dedupe them.
+2. Fan out (indicator × enabled supporting source) as tasks.
+3. Each task checks the cache, then waits on the source's bucket, fetches, parses and stores the result.
+4. Results stream out as an async iterator. The CLI and the GUI worker both consume that stream.
+5. When the daily quota runs out, the remaining tasks for that source are marked `quota_exhausted` and nothing blocks.
+
+## 3. Data model
+**Pydantic (in memory and in exports):**
+- `Indicator`: `type` (md5|sha1|sha256|ipv4|ipv6|domain|url|email), `value` (normalized: hashes in lowercase, domains in lowercase with no trailing dot and IDNA-encoded, URLs refanged), `original` (as it appeared, possibly defanged), `derived_from` (for example an email's domain).
+- `Signal`: the normalized fact a rule can test, such as `("virustotal","malicious_count",7)`, `("urlhaus","listed",True)`, `("rdap","domain_age_days",12)` or `("abuseipdb","confidence",85)`. Rules only ever see signals, never raw JSON.
+- `SourceResult`: `source`, `indicator`, `status` (ok|not_found|skipped_no_key|unsupported|rate_limited|quota_exhausted|error), `signals`, `summary` (one human line), `link` (GUI URL for the analyst), `raw` (dict), `fetched_at`, `from_cache`, `error`.
+- `Reason`: `rule_id`, `text` (for example "VirusTotal: 7/72 engines flag as malicious"), `source`, `severity`.
+- `Verdict`: `level` (malicious|suspicious|no_detections|unknown), `reasons`, `coverage` (sources answered / sources applicable).
+- `Run`: `id`, `created_at`, `indicators`, `results`, `verdicts`.
+
+**SQLite (`schema_version` table plus forward-only migrations):**
+- `cache(source, ioc_type, value, status, raw_json, fetched_at, expires_at, PK(source,ioc_type,value))`. Errors are never cached. `not_found` gets a shorter TTL than a hit (defaults: hit 24h, not_found 6h, RDAP 7d, InternetDB 7d to match its weekly update).
+- `quota(source, utc_day, used, PK(source,utc_day))` keeps the 500/day VT counter correct across CLI and GUI processes.
+- `runs(id, created_at, input_sha256, input_text, indicator_count, summary_json)`. The raw text is always stored (decision 7).
+- `run_items(run_id, ioc_type, value, verdict, reasons_json)`. Detail comes back from the cache, or from a snapshot if the cache has expired.
+
+**Rules** (`default_rules.toml`, which a user file can override). Rules are structured, with no `eval`:
+```toml
+[[rule]] id="vt_malicious"   source="virustotal" signal="malicious_count" op=">=" value=3  verdict="malicious"
+[[rule]] id="urlhaus_listed" source="urlhaus"    signal="listed"          op="=="  value=true verdict="malicious"
+[[rule]] id="young_domain"   source="rdap"       signal="domain_age_days" op="<"   value=30  verdict="suspicious"
+[[rule]] id="abuseipdb_high" source="abuseipdb"  signal="confidence"      op=">="  value=75  verdict="malicious"
+[no_detections] require_sources=["virustotal"] max_flags=0   # VT saw it, 0 detections, no rule matched
+```
+- The highest severity among the matched rules wins.
+- `unknown` means no source answered, or nothing matched and the `no_detections` conditions weren't met. The tool never says "clean".
+- The README documents every rule.
+
+## 4. Milestones (each one ends in something runnable)
+- **M0 Scaffold:**
+  - pyproject, uv, ruff, pytest and CI matrix.
+  - `triage --version` works after `uv tool install .`.
+- **M1 Extraction:**
+  - Refang: `hxxp`, `[.]`, `(.)`, `(dot)`, `[@]`, `[at]`, `[:]`.
+  - Regexes, with validation through ipaddress and the PSL.
+  - Drop private/reserved IPs. Allowlist with suffix matching (`corp.example.com` covers subdomains).
+  - Email gets its domain as a derived indicator.
+  - Runnable: `triage extract "text"` prints a table or `--json`. This milestone has the most tests.
+- **M2 Engine, first source:**
+  - Models, the SQLite cache, the token bucket and the runner, with InternetDB as the first source since it needs no key.
+  - Runnable: `triage "text"` shows live per-source results. A second run is served from the cache.
+- **M3 VirusTotal and config:**
+  - Settings from env, `.env`, the TOML config and keyring.
+  - `triage config show` shows sources and key status with keys masked. `triage config set-key vt` stores to keyring.
+  - `triage setup` walks through each source: it opens the signup page, asks for the key (hidden input) and saves it to keyring. The tool stays fully usable with zero keys.
+  - VT plugin covering all 4 types, the daily quota counter, and 429 handling by `error.code`.
+  - Runnable: a real lookup with the user's own key.
+- **M4 Remaining sources:**
+  - AbuseIPDB, URLhaus, MalwareBazaar, RDAP (bootstrap, with VT `creation_date` as fallback) and GreyNoise (optional).
+  - Each one ships with respx tests from recorded fixtures.
+- **M5 Verdicts:**
+  - Rule loader, scorer and reasons.
+  - Runnable: the CLI output becomes a verdict table with reasons. `--rules path.toml` overrides the defaults.
+- **M6 Export:**
+  - `--format md|txt|csv|json` and `-o file`.
+  - The Markdown is ticket-ready: a verdict summary line, then a table, then reasons, then links to each source's page.
+- **M7 Local files:**
+  - `triage --hash-file path...` streams hashlib in chunks and looks up only the SHA256.
+  - Opt-in `--upload` with a typed confirmation for each file, and only after a "not found" lookup (see decision 4).
+- **M8 Desktop GUI (PySide6):** `triage-gui` opens a window with these parts:
+  - **Top:** a paste box that also accepts dropped files (each file is hashed locally, never uploaded), a **Scan** button, and source-status chips such as "VT ✓" or "AbuseIPDB: no key".
+  - **Middle:** a results table with columns Indicator, Type, Verdict (colored badge), Top reason and Sources answered. Rows fill in live from the worker thread.
+  - **Bottom:** a detail pane with one tab per source: its summary, an "Open in browser" link to that source's page, and the raw JSON.
+  - **Export:** copy Markdown to the clipboard (the main ticket workflow), or save CSV or JSON.
+  - **History** in a side panel, read from the SQLite runs.
+  - **Settings dialog** for keys (stored in keyring) and for the allowlist and rules file paths.
+  - **Status bar:** VT quota used today and the number of queued lookups. A Cancel button stops a running scan.
+- **M9 Release polish:**
+  - README with a threat model, setup for each source's free key, and the rule reference.
+  - `.env.example`.
+  - Test `pipx install "ioc-triage[gui]"` and `uv tool install` on Windows, macOS and Linux.
+- **Stretch:** STIX 2.1 export with `stix2` as an optional extra, an `--offline` cache-only mode, a PyInstaller Windows .exe and Explorer integration. Later work: watched folders and SOAR/SIEM integration.
+
+## Verification
+- `uv run pytest`: extraction corpus (defanged inputs, edge cases such as `1.2.3.4.5`, filenames that look like domains, IPv6 zones), verdict rules over hand-built signals, one parser test per source against recorded fixtures, respx tests for 401/404/429 with `Retry-After`/timeout, cache TTL expiry, and the token bucket against a fake clock. CI makes no live calls; respx is set to `assert_all_mocked`.
+- Manual check per milestone: run the CLI command named in that milestone. After M3, one opt-in `pytest -m live` run uses the user's own keys locally and never in CI.
+- M8: pytest-qt tests cover the results model and the worker's signal flow, with the engine mocked. Then a manual check: run `triage-gui`, paste a sample alert, watch the rows fill in, open the detail tabs, copy Markdown, and check History and the Settings dialog on Windows.
+
+## 5. Decisions (answered 2026-12-04)
+1. **Audience:** a personal, open-source tool. Users bring their own keys, and the README states each source's terms.
+2. **Front ends:** a CLI and a PySide6 desktop app. No web UI, no hosting.
+3. **License:** MIT.
+4. **VirusTotal upload:** opt-in only.
+   - CLI `triage --hash-file X --upload` and a GUI "Upload to VirusTotal…" action. Each file needs its own typed confirmation (`upload`) and a warning that paying VirusTotal subscribers can download uploaded files.
+   - Upload happens only after a hash lookup comes back "not found".
+   - There's no batch or silent upload, and no config setting can skip the confirmation.
+   - Uses `POST /files`; for files over 32 MB it first gets an upload URL from `GET /files/upload_url`. Built in M7. **These upload endpoints and size limits come from memory, not from today's docs check. Verify them before building M7.**
+5. **URL privacy:**
+   - By default, query strings and fragments are removed before sending a URL to VirusTotal or URLhaus.
+   - `--full-urls` (CLI) or a GUI toggle sends the whole URL.
+   - Results note "queried as stripped URL".
+6. **Derived lookups:** an email adds a lookup of its domain, and a URL adds a lookup of its host (domain or IP). Derived lookups are deduplicated against indicators already in the text, carry `derived_from`, and run after the direct lookups so the VirusTotal quota goes to direct indicators first. `--no-derived` turns them off.
+7. **History:** the raw input text is always stored in `runs.input_text`.
+   - The README warns that the local database holds alert content, and gives its location.
+   - `triage history clear` and a GUI "Clear history" button delete it.
+8. **GreyNoise:** keyless mode (about 10 lookups a day, IPv4 only). A key is used if one is configured. Quota errors are reported as `quota_exhausted` and don't fail the run.
+9. **Names:** package `ioc-triage`, commands `triage` and `triage-gui`, repo `ioc-triage`.
+10. **Verdict levels:** `malicious`, `suspicious`, `no detections`, `unknown`. The tool never says "clean".
+    - `no detections`: VirusTotal has seen the indicator with 0 detections and no rule matched.
+    - `unknown`: no source has seen it.
+    - Rename the `[clean]` rules block to `[no_detections]`.
