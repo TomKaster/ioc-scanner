@@ -4,11 +4,13 @@ results, and the file indicator for a locally hashed file."""
 from __future__ import annotations
 
 import asyncio
+import ssl
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 
 import httpx
+import truststore
 
 from ioc_scanner import __version__
 from ioc_scanner.engine.cache import Cache
@@ -19,8 +21,16 @@ from ioc_scanner.sources.virustotal import QUOTA_RETRY_AFTER, VirusTotal
 from ioc_scanner.verdict import RuleSet, score_all
 
 
+def ssl_context() -> ssl.SSLContext:
+    """Verify HTTPS certificates against the operating system's trust store (Windows certificate
+    store, macOS Keychain, the system CA bundle on Linux) rather than a bundled CA list, so a
+    company CA that inspects HTTPS traffic is trusted wherever the OS trusts it."""
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 def http_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
+        verify=ssl_context(),
         timeout=httpx.Timeout(20.0, connect=10.0),
         headers={"User-Agent": f"ioc-scanner/{__version__}"},
         follow_redirects=False,

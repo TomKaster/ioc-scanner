@@ -6,7 +6,7 @@ line tool (`ioc-scanner`) and a desktop app (`ioc-scanner-gui`).
 
 ![The desktop app after a scan](docs/screenshot-light.png)
 
-Version 0.1.0 (alpha). You use your own API keys and follow each source's terms. Without keys,
+Version 0.1.1 (alpha). You use your own API keys and follow each source's terms. Without keys,
 extraction still works, and RDAP, Shodan InternetDB and GreyNoise (keyless) still run.
 
 ## Install
@@ -208,6 +208,10 @@ Signals per source (`--json` shows them for a real scan):
 - **Sent:** only the indicators, each to the sources that support its type, over HTTPS. No
   telemetry. URL query strings and fragments are removed unless you use `--full-urls` (or
   `full_urls = true` in config.toml).
+- **Certificates and proxies:** HTTPS certificates are checked against the operating system's
+  trust store, so a company CA used for HTTPS inspection works if the OS trusts it. Proxy
+  settings come from `HTTPS_PROXY`/`HTTP_PROXY`, or on Windows the system proxy settings
+  (not PAC scripts).
 - **What sources see:** each indicator you look up, with your key and IP. VirusTotal adds queried
   indicators to its dataset, where paying users can search them. Don't look up indicators whose
   existence is sensitive, and use the allowlist (`--allow` or an allowlist file) for your own

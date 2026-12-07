@@ -29,6 +29,7 @@ def _smoke_test(out: Path) -> int:
 
     from ioc_scanner import __version__, config
     from ioc_scanner.gui.main_window import MainWindow
+    from ioc_scanner.scan import ssl_context
     from ioc_scanner.sources.registry import available_sources
     from ioc_scanner.verdict import load_rules
 
@@ -42,6 +43,7 @@ def _smoke_test(out: Path) -> int:
         "qt": qVersion(),
         "pyside": pyside_version,
         "keyring": backend,
+        "tls": type(ssl_context()).__module__,
         "sources": [cls.name for cls in available_sources()],
         "rules": len(load_rules(None).rules),
         "rows": window.model.rowCount(),

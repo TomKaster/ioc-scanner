@@ -100,6 +100,8 @@ def smoke_test(exe: Path, ver: str) -> dict[str, object]:
         problems.append("sources missing")
     if str(facts.get("keyring", "")).startswith(("unavailable", "fail", "Keyring")):
         problems.append(f"no usable keyring backend: {facts.get('keyring')}")
+    if facts.get("tls") != "truststore._api":
+        problems.append(f"not using the OS certificate store: {facts.get('tls')}")
     if not facts.get("icon"):
         problems.append("window icon missing")
     if problems:

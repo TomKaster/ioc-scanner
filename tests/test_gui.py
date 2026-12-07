@@ -648,3 +648,4 @@ def test_app_version_and_smoke_test(qtbot: Any, tmp_path: Path, capsys: Any) -> 
     assert facts["rules"] > 0
     assert "virustotal" in facts["sources"]
     assert facts["icon"] is True
+    assert facts["tls"] == "truststore._api"
