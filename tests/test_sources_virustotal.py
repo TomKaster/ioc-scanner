@@ -13,11 +13,11 @@ import httpx
 import pytest
 import respx
 
-from ioc_triage.engine.ratelimit import UnlimitedBucket
-from ioc_triage.engine.runner import Runner
-from ioc_triage.models import Indicator, IndicatorType, SourceStatus
-from ioc_triage.sources import virustotal as vt_module
-from ioc_triage.sources.base import (
+from ioc_scanner.engine.ratelimit import UnlimitedBucket
+from ioc_scanner.engine.runner import Runner
+from ioc_scanner.models import Indicator, IndicatorType, SourceStatus
+from ioc_scanner.sources import virustotal as vt_module
+from ioc_scanner.sources.base import (
     AuthError,
     BadInput,
     NotFound,
@@ -27,7 +27,7 @@ from ioc_triage.sources.base import (
     SourceOptions,
     Transient,
 )
-from ioc_triage.sources.virustotal import API, VirusTotal, url_id
+from ioc_scanner.sources.virustotal import API, VirusTotal, url_id
 
 FIXTURES = Path(__file__).parent / "fixtures" / "virustotal"
 KEY = "test-key-not-real"

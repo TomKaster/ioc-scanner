@@ -1,6 +1,6 @@
 import pytest
 
-from ioc_triage.extract.refang import refang, refang_with_map
+from ioc_scanner.extract.refang import refang, refang_with_map
 
 
 @pytest.mark.parametrize(

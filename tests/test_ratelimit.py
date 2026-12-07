@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from ioc_triage.engine.ratelimit import TokenBucket, UnlimitedBucket, backoff_delay
+from ioc_scanner.engine.ratelimit import TokenBucket, UnlimitedBucket, backoff_delay
 
 
 class FakeClock:

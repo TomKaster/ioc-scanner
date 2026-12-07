@@ -7,9 +7,9 @@ from typing import Any
 import pytest
 
 from conftest import NetworkAccessError
-from ioc_triage.sources import registry
-from ioc_triage.sources.base import Source, parse_retry_after
-from ioc_triage.sources.internetdb import InternetDB
+from ioc_scanner.sources import registry
+from ioc_scanner.sources.base import Source, parse_retry_after
+from ioc_scanner.sources.internetdb import InternetDB
 
 
 def test_network_still_blocked() -> None:

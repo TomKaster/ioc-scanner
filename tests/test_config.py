@@ -11,9 +11,9 @@ import pytest
 from typer.testing import CliRunner
 
 from conftest import FakeKeyring
-from ioc_triage import config
-from ioc_triage.cli import app
-from ioc_triage.config import key_origins, key_spec, load_settings, mask
+from ioc_scanner import config
+from ioc_scanner.cli import app
+from ioc_scanner.config import key_origins, key_spec, load_settings, mask
 
 runner = CliRunner()
 
@@ -36,7 +36,7 @@ def test_priority_env_over_dotenv_over_toml_over_keyring(
     hermetic_home: Path, monkeypatch: pytest.MonkeyPatch, fake_keyring: FakeKeyring
 ) -> None:
     for setting in ("VT_API_KEY", "ABUSEIPDB_API_KEY", "ABUSECH_AUTH_KEY", "GREYNOISE_API_KEY"):
-        fake_keyring.set_password("ioc-triage", setting, f"kr-{setting}")
+        fake_keyring.set_password("ioc-scanner", setting, f"kr-{setting}")
     write_toml(
         hermetic_home,
         'vt_api_key = "toml-vt"\nabuseipdb_api_key = "toml-abuse"\nabusech_auth_key = "toml-ach"\n',
@@ -75,8 +75,8 @@ def test_toml_other_settings(hermetic_home: Path) -> None:
 
 
 def test_env_names_for_other_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("IOC_TRIAGE_FULL_URLS", "1")
-    monkeypatch.setenv("IOC_TRIAGE_ALLOWLIST", "allow.txt")
+    monkeypatch.setenv("IOC_SCANNER_FULL_URLS", "1")
+    monkeypatch.setenv("IOC_SCANNER_ALLOWLIST", "allow.txt")
     settings = load_settings()
     assert settings.full_urls is True and settings.allowlist_file == Path("allow.txt")
 
@@ -146,7 +146,7 @@ def test_config_show_masks_keys(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_set_key_from_stdin(fake_keyring: FakeKeyring) -> None:
     result = runner.invoke(app, ["config", "set-key", "vt"], input="abcdefghijkl1234\n")
     assert result.exit_code == 0, result.output
-    assert fake_keyring.get_password("ioc-triage", "VT_API_KEY") == "abcdefghijkl1234"
+    assert fake_keyring.get_password("ioc-scanner", "VT_API_KEY") == "abcdefghijkl1234"
     assert "****1234" in result.output
     assert "abcdefghijkl" not in result.output
     assert load_settings().vt_api_key == "abcdefghijkl1234"
@@ -170,10 +170,10 @@ def test_set_key_unknown_name() -> None:
 
 
 def test_delete_key(fake_keyring: FakeKeyring) -> None:
-    fake_keyring.set_password("ioc-triage", "ABUSECH_AUTH_KEY", "x" * 20)
+    fake_keyring.set_password("ioc-scanner", "ABUSECH_AUTH_KEY", "x" * 20)
     result = runner.invoke(app, ["config", "delete-key", "urlhaus"])
     assert "Removed ABUSECH_AUTH_KEY" in result.output
-    assert fake_keyring.get_password("ioc-triage", "ABUSECH_AUTH_KEY") is None
+    assert fake_keyring.get_password("ioc-scanner", "ABUSECH_AUTH_KEY") is None
     again = runner.invoke(app, ["config", "delete-key", "urlhaus"])
     assert "No key was stored" in again.output
 
@@ -197,20 +197,20 @@ def test_setup_stores_and_skips(fake_keyring: FakeKeyring, monkeypatch: pytest.M
     assert result.exit_code == 0, result.output
     assert opened == ["https://www.virustotal.com/gui/join-us"]
     assert fake_keyring.store == {
-        ("ioc-triage", "VT_API_KEY"): "vt-key-0000001111",
-        ("ioc-triage", "ABUSECH_AUTH_KEY"): "abusech-key-22223333",
+        ("ioc-scanner", "VT_API_KEY"): "vt-key-0000001111",
+        ("ioc-scanner", "ABUSECH_AUTH_KEY"): "abusech-key-22223333",
     }
     assert "vt-key-0000" not in result.output
     assert "Skipped." in result.output
 
 
 def test_setup_keeps_existing_key(fake_keyring: FakeKeyring) -> None:
-    fake_keyring.set_password("ioc-triage", "VT_API_KEY", "existing-key-9999")
+    fake_keyring.set_password("ioc-scanner", "VT_API_KEY", "existing-key-9999")
     answers = "n\n" + "n\n\n" * 3  # keep VT, skip the rest
     result = runner.invoke(app, ["setup"], input=answers)
     assert result.exit_code == 0, result.output
     assert "****9999" in result.output
-    assert fake_keyring.get_password("ioc-triage", "VT_API_KEY") == "existing-key-9999"
+    assert fake_keyring.get_password("ioc-scanner", "VT_API_KEY") == "existing-key-9999"
 
 
 def test_setup_without_keyring(monkeypatch: pytest.MonkeyPatch) -> None:

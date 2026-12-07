@@ -10,8 +10,8 @@ import pytest
 from typer.testing import CliRunner
 
 from helpers import ind
-from ioc_triage.cli import app
-from ioc_triage.models import (
+from ioc_scanner.cli import app
+from ioc_scanner.models import (
     Indicator,
     ReasonSeverity,
     Signal,
@@ -19,8 +19,8 @@ from ioc_triage.models import (
     SourceStatus,
     VerdictLevel,
 )
-from ioc_triage.verdict import RulesError, load_rules, score, score_all
-from ioc_triage.verdict.scorer import compare
+from ioc_scanner.verdict import RulesError, load_rules, score, score_all
+from ioc_scanner.verdict.scorer import compare
 
 DEFAULTS = load_rules()
 IP = ind("ipv4", "203.0.113.7")

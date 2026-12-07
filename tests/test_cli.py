@@ -9,8 +9,8 @@ import pytest
 import respx
 from typer.testing import CliRunner
 
-from ioc_triage import __version__
-from ioc_triage.cli import app, decode_input
+from ioc_scanner import __version__
+from ioc_scanner.cli import app, decode_input
 
 runner = CliRunner()
 
@@ -136,7 +136,7 @@ SCAN_TEXT = "seen 8.8.8[.]8 and 45.33.32.157, domain evil[.]example[.]com"
 
 @pytest.fixture
 def scan_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[respx.MockRouter]:
-    monkeypatch.setenv("IOC_TRIAGE_DB", str(tmp_path / "cache.sqlite3"))
+    monkeypatch.setenv("IOC_SCANNER_DB", str(tmp_path / "cache.sqlite3"))
     hit = json.loads((FIXTURES / "8.8.8.8.json").read_text(encoding="utf-8"))
     miss = json.loads((FIXTURES / "not_found.json").read_text(encoding="utf-8"))
     fixtures = FIXTURES.parent
@@ -251,7 +251,7 @@ def test_count_line_order_is_fixed(scan_env: respx.MockRouter) -> None:
 def test_format_md_to_stdout(scan_env: respx.MockRouter) -> None:
     result = runner.invoke(app, ["--format", "md", SCAN_TEXT])
     assert result.exit_code == 0, result.output
-    assert result.output.startswith("**IOC triage:")
+    assert result.output.startswith("**IOC Scanner:")
     assert "`8.8.8[.]8`" in result.output
     # Progress lines and the console table are not mixed into the export.
     assert "result(s):" not in result.output
@@ -284,11 +284,11 @@ def test_json_and_format_conflict(scan_env: respx.MockRouter) -> None:
 @pytest.mark.parametrize(
     ("name", "check"),
     [
-        ("out.md", lambda text: text.startswith("**IOC triage:")),
-        ("out.txt", lambda text: text.startswith("IOC triage:")),
+        ("out.md", lambda text: text.startswith("**IOC Scanner:")),
+        ("out.txt", lambda text: text.startswith("IOC Scanner:")),
         ("out.csv", lambda text: text.startswith("﻿indicator,type,")),
         ("out.json", lambda text: "verdicts" in json.loads(text.lstrip("﻿"))),
-        ("out.ticket", lambda text: text.startswith("**IOC triage:")),
+        ("out.ticket", lambda text: text.startswith("**IOC Scanner:")),
     ],
 )
 def test_output_format_from_suffix(

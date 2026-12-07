@@ -9,8 +9,8 @@ import httpx
 import pytest
 import respx
 
-from ioc_triage.models import Indicator, IndicatorType, SourceStatus
-from ioc_triage.sources.base import (
+from ioc_scanner.models import Indicator, IndicatorType, SourceStatus
+from ioc_scanner.sources.base import (
     AuthError,
     BadInput,
     NotFound,
@@ -18,8 +18,8 @@ from ioc_triage.sources.base import (
     RawResponse,
     Transient,
 )
-from ioc_triage.sources.internetdb import InternetDB
-from ioc_triage.sources.registry import available_sources, build_sources
+from ioc_scanner.sources.internetdb import InternetDB
+from ioc_scanner.sources.registry import available_sources, build_sources
 
 FIXTURES = Path(__file__).parent / "fixtures" / "internetdb"
 

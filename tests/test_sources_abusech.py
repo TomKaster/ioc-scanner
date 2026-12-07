@@ -7,10 +7,10 @@ import pytest
 import respx
 
 from helpers import fx, ind
-from ioc_triage.models import SourceStatus
-from ioc_triage.sources.base import AuthError, BadInput, NotFound, RawResponse, SourceOptions
-from ioc_triage.sources.malwarebazaar import MALWAREBAZAAR_API, MalwareBazaar
-from ioc_triage.sources.urlhaus import URLHAUS_API, URLhaus
+from ioc_scanner.models import SourceStatus
+from ioc_scanner.sources.base import AuthError, BadInput, NotFound, RawResponse, SourceOptions
+from ioc_scanner.sources.malwarebazaar import MALWAREBAZAAR_API, MalwareBazaar
+from ioc_scanner.sources.urlhaus import URLHAUS_API, URLhaus
 
 KEY = "abusech-test-key"
 MD5 = "44d88612fea8a8f36de82e1278abb02f"
@@ -176,7 +176,7 @@ async def test_malwarebazaar_illegal_hash(client: httpx.AsyncClient) -> None:
 
 @respx.mock
 async def test_malwarebazaar_unexpected_status(client: httpx.AsyncClient) -> None:
-    from ioc_triage.sources.base import Transient
+    from ioc_scanner.sources.base import Transient
 
     respx.post(MALWAREBAZAAR_API).respond(200, json={"query_status": "something_new"})
     with pytest.raises(Transient):

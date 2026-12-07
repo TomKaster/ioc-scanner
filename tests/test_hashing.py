@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ioc_triage.hashing import hash_file, human_size
+from ioc_scanner.hashing import hash_file, human_size
 
 # Not EICAR: antivirus (Defender on Windows CI) may quarantine it mid-test. These are the
 # FIPS 180 / RFC 1321 test vectors for "abc".

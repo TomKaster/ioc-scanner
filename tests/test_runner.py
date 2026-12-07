@@ -13,11 +13,11 @@ import httpx
 import pytest
 import respx
 
-from ioc_triage.engine.cache import Cache
-from ioc_triage.engine.ratelimit import UnlimitedBucket
-from ioc_triage.engine.runner import Runner, order_indicators
-from ioc_triage.models import Indicator, IndicatorType, Signal, SourceResult, SourceStatus
-from ioc_triage.sources.base import (
+from ioc_scanner.engine.cache import Cache
+from ioc_scanner.engine.ratelimit import UnlimitedBucket
+from ioc_scanner.engine.runner import Runner, order_indicators
+from ioc_scanner.models import Indicator, IndicatorType, Signal, SourceResult, SourceStatus
+from ioc_scanner.sources.base import (
     AuthError,
     BadInput,
     NotFound,
@@ -28,8 +28,8 @@ from ioc_triage.sources.base import (
     Source,
     Transient,
 )
-from ioc_triage.sources.internetdb import InternetDB
-from ioc_triage.storage import Database
+from ioc_scanner.sources.internetdb import InternetDB
+from ioc_scanner.storage import Database
 
 FIXTURES = Path(__file__).parent / "fixtures" / "internetdb"
 
@@ -384,7 +384,7 @@ async def test_internetdb_end_to_end(cache: Cache) -> None:
 
 
 def test_default_buckets_follow_source_rates() -> None:
-    from ioc_triage.engine.ratelimit import TokenBucket
+    from ioc_scanner.engine.ratelimit import TokenBucket
 
     class Slow(FakeSource):
         rate: ClassVar[RateLimit] = RateLimit(per_minute=4, burst=2)

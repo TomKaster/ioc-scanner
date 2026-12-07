@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from ioc_triage import storage
-from ioc_triage.engine.cache import Cache
-from ioc_triage.models import IndicatorType, SourceStatus
-from ioc_triage.sources.base import RawResponse
-from ioc_triage.storage import MIGRATIONS, Database, SchemaTooNewError, default_db_path
+from ioc_scanner import storage
+from ioc_scanner.engine.cache import Cache
+from ioc_scanner.models import IndicatorType, SourceStatus
+from ioc_scanner.sources.base import RawResponse
+from ioc_scanner.storage import MIGRATIONS, Database, SchemaTooNewError, default_db_path
 
 
 class FakeNow:
@@ -99,11 +99,11 @@ def test_newer_schema_refused(tmp_path: Path) -> None:
 
 
 def test_default_path_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("IOC_TRIAGE_DB", str(tmp_path / "x.db"))
+    monkeypatch.setenv("IOC_SCANNER_DB", str(tmp_path / "x.db"))
     assert default_db_path() == tmp_path / "x.db"
-    monkeypatch.delenv("IOC_TRIAGE_DB")
-    assert default_db_path().name == "ioc-triage.sqlite3"
-    assert "ioc-triage" in str(default_db_path().parent)
+    monkeypatch.delenv("IOC_SCANNER_DB")
+    assert default_db_path().name == "ioc-scanner.sqlite3"
+    assert "ioc-scanner" in str(default_db_path().parent)
 
 
 # --- cache ------------------------------------------------------------------------------------

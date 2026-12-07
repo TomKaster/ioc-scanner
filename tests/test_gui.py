@@ -16,23 +16,23 @@ pytest.importorskip("PySide6")
 import shiboken6
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from ioc_triage import config
-from ioc_triage.gui import main_window as main_window_mod
-from ioc_triage.gui.detail_pane import DetailPane, SourceTab
-from ioc_triage.gui.history_panel import HistoryPanel
-from ioc_triage.gui.main_window import MainWindow, source_chips
-from ioc_triage.gui.results_model import (
+from ioc_scanner import config
+from ioc_scanner.gui import main_window as main_window_mod
+from ioc_scanner.gui.detail_pane import DetailPane, SourceTab
+from ioc_scanner.gui.history_panel import HistoryPanel
+from ioc_scanner.gui.main_window import MainWindow, source_chips
+from ioc_scanner.gui.results_model import (
     COL_REASON,
     COL_SOURCES,
     COL_VERDICT,
     ResultsModel,
 )
-from ioc_triage.gui.settings_dialog import SettingsDialog
-from ioc_triage.gui.upload_dialog import UploadDialog
-from ioc_triage.gui.worker import ScanJob, ScanOutcome, ScanPlan, ScanThread
-from ioc_triage.hashing import hash_file
-from ioc_triage.history import History
-from ioc_triage.models import (
+from ioc_scanner.gui.settings_dialog import SettingsDialog
+from ioc_scanner.gui.upload_dialog import UploadDialog
+from ioc_scanner.gui.worker import ScanJob, ScanOutcome, ScanPlan, ScanThread
+from ioc_scanner.hashing import hash_file
+from ioc_scanner.history import History
+from ioc_scanner.models import (
     Indicator,
     IndicatorType,
     Signal,
@@ -40,10 +40,10 @@ from ioc_triage.models import (
     SourceStatus,
     VerdictLevel,
 )
-from ioc_triage.sources.base import RateLimit, RawResponse, Source
-from ioc_triage.storage import Database
-from ioc_triage.verdict import load_rules
-from ioc_triage.verdict.rules import RuleSet
+from ioc_scanner.sources.base import RateLimit, RawResponse, Source
+from ioc_scanner.storage import Database
+from ioc_scanner.verdict import load_rules
+from ioc_scanner.verdict.rules import RuleSet
 
 TIMEOUT = 10_000
 
@@ -94,7 +94,7 @@ class FakeVT(Source):
     key_setting: ClassVar[str | None] = None
 
     async def fetch(self, ind: Indicator) -> RawResponse:
-        from ioc_triage.sources.base import NotFound
+        from ioc_scanner.sources.base import NotFound
 
         raise NotFound()
 
@@ -152,18 +152,18 @@ def test_model_fills_in_live(qtbot: Any, rules: RuleSet) -> None:
     model.start([a, b], {"abuseipdb": "AbuseIPDB"}, rules, {a.key: 2, b.key: 1})
     assert model.rowCount() == 2
     assert model.columnCount() == 5
-    assert model.data(model.index(0, COL_VERDICT)) == "checking..."
+    assert model.data(model.index(0, COL_VERDICT)) == "Checking..."
     assert model.data(model.index(0, COL_SOURCES)) == "0/0 (2 pending)"
     assert model.pending_total() == 3
 
     with qtbot.waitSignal(model.dataChanged, timeout=TIMEOUT):
         model.add_result(_ok(a, 90))
     # A malicious reason shows at once, even with a lookup still pending.
-    assert model.data(model.index(0, COL_VERDICT)) == "MALICIOUS"
+    assert model.data(model.index(0, COL_VERDICT)) == "Malicious"
     assert "AbuseIPDB" in model.data(model.index(0, COL_REASON))
     assert model.data(model.index(0, COL_SOURCES)) == "1/1 (1 pending)"
     model.add_result(_ok(b, 0))
-    assert model.data(model.index(1, COL_VERDICT)) == "UNKNOWN"
+    assert model.data(model.index(1, COL_VERDICT)) == "Unknown"
     assert model.data(model.index(1, COL_REASON)) == "no rule matched"
     assert model.pending_total() == 1
 
@@ -176,7 +176,7 @@ def test_model_fills_in_live(qtbot: Any, rules: RuleSet) -> None:
 
 
 def test_model_set_run_and_notes(rules: RuleSet) -> None:
-    from ioc_triage.scan import make_run
+    from ioc_scanner.scan import make_run
 
     a = ind("9.9.9.9")
     skipped = SourceResult(source="virustotal", indicator=a, status=SourceStatus.SKIPPED_NO_KEY)
@@ -186,7 +186,7 @@ def test_model_set_run_and_notes(rules: RuleSet) -> None:
     model = ResultsModel()
     model.set_run(run, names)
     assert model.finished
-    assert model.data(model.index(0, COL_VERDICT)) == "UNKNOWN"
+    assert model.data(model.index(0, COL_VERDICT)) == "Unknown"
     tip = model.data(model.index(0, COL_REASON), 3)  # ToolTipRole
     assert "GreyNoise: boom" in tip
     assert "no API key for VirusTotal" in tip
@@ -316,10 +316,14 @@ def test_window_scan_export_and_history(qtbot: Any, db_path: Path, tmp_path: Pat
     outcome = _scan(qtbot, window, "seen 9.9.9.66 and 9.9.9.7")
     assert outcome.saved
     assert window.model.rowCount() == 2
-    assert window.model.data(window.model.index(0, COL_VERDICT)) == "MALICIOUS"
+    assert window.model.data(window.model.index(0, COL_VERDICT)) == "Malicious"
     assert window.copy_md_button.isEnabled()
     assert window.cancel_button.isEnabled() is False
-    assert "1 malicious" in window.summary_label.text()
+    assert window.summary_label.text() == "2 indicator(s)"
+    assert "1 malicious" in window.summary_label.toolTip()
+    pills = [window.tally_row.itemAt(i).widget().text() for i in range(window.tally_row.count())]
+    assert pills == ["1 malicious", "1 unknown"]
+    assert window.results_stack.currentIndex() == 1  # the table, not the empty state
 
     # The first row is selected and the detail pane shows each source.
     assert window.detail.count() == 2
@@ -332,7 +336,7 @@ def test_window_scan_export_and_history(qtbot: Any, db_path: Path, tmp_path: Pat
     window.copy_markdown()
     md = QApplication.clipboard().text()
     assert "9.9.9[.]66" in md  # defanged
-    assert md.startswith("**IOC triage: 1 malicious")
+    assert md.startswith("**IOC Scanner: 1 malicious")
 
     csv_path = window.save_export("csv", tmp_path / "out.csv")
     assert csv_path is not None
@@ -382,7 +386,7 @@ def test_window_rules_error_stops_scan(
 ) -> None:
     bad = tmp_path / "bad.toml"
     bad.write_text("[[rule]]\nid = 1\n", encoding="utf-8")
-    monkeypatch.setenv("IOC_TRIAGE_RULES", str(bad))
+    monkeypatch.setenv("IOC_SCANNER_RULES", str(bad))
     window = MainWindow(sources_factory=factory(FakeIntel), db_path=db_path)
     qtbot.addWidget(window)
     window.paste.setPlainText("9.9.9.66")
@@ -396,7 +400,7 @@ def test_window_allowlist_from_settings(
 ) -> None:
     allow = tmp_path / "allow.txt"
     allow.write_text("9.9.9.7\n", encoding="utf-8")
-    monkeypatch.setenv("IOC_TRIAGE_ALLOWLIST", str(allow))
+    monkeypatch.setenv("IOC_SCANNER_ALLOWLIST", str(allow))
     window = MainWindow(sources_factory=factory(FakeIntel), db_path=db_path)
     qtbot.addWidget(window)
     _scan(qtbot, window, "9.9.9.66 9.9.9.7")
@@ -489,7 +493,7 @@ def test_source_chips() -> None:
 
 
 def test_history_panel_open_and_clear(qtbot: Any, db_path: Path, rules: RuleSet) -> None:
-    from ioc_triage.scan import make_run
+    from ioc_scanner.scan import make_run
 
     db = Database(db_path)
     History(db).record(make_run([ind("9.9.9.1")], [], rules, {}), "some alert", {})
@@ -520,7 +524,7 @@ def test_settings_dialog_saves_keys_and_options(
     dialog.full_urls.setChecked(True)
     dialog.save()
     assert dialog.result() == SettingsDialog.DialogCode.Accepted
-    assert fake_keyring.store[("ioc-triage", "VT_API_KEY")] == "secret-vt-key-1234"
+    assert fake_keyring.store[("ioc-scanner", "VT_API_KEY")] == "secret-vt-key-1234"
     settings = config.load_settings()
     assert settings.rules_file == rules_file
     assert settings.full_urls is True
@@ -534,7 +538,7 @@ def test_settings_dialog_saves_keys_and_options(
     assert vt_row.remove_button.isEnabled()
     vt_row.remove_button.click()
     dialog.save()
-    assert ("ioc-triage", "VT_API_KEY") not in fake_keyring.store
+    assert ("ioc-scanner", "VT_API_KEY") not in fake_keyring.store
 
 
 def test_settings_dialog_rejects_missing_file(
@@ -554,7 +558,7 @@ def test_settings_dialog_rejects_missing_file(
 def test_main_without_pyside(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
     import builtins
 
-    from ioc_triage.gui import app
+    from ioc_scanner.gui import app
 
     real_import = builtins.__import__
 
@@ -570,6 +574,77 @@ def test_main_without_pyside(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> No
 
 def test_module_has_no_qt_at_import_of_cli() -> None:
     # The CLI must not need PySide6.
-    import ioc_triage.cli  # noqa: F401
+    import ioc_scanner.cli  # noqa: F401
 
     assert main_window_mod.MainWindow is MainWindow
+
+
+# --- look: theme, delegate, app entry ---------------------------------------------------------
+
+
+def test_theme_apply_and_icon(qtbot: Any) -> None:
+    from ioc_scanner.gui import theme
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    try:
+        assert theme.apply(app, theme.DARK) is theme.DARK
+        assert theme.active() is theme.DARK
+        assert "QPushButton#Primary" in app.styleSheet()
+        assert app.palette().color(app.palette().ColorRole.Window).name() == theme.DARK.window
+        assert not theme.app_icon().isNull()
+        for t in (theme.LIGHT, theme.DARK):
+            assert set(t.verdicts) == set(VerdictLevel)
+    finally:
+        theme.apply(app, theme.LIGHT)
+        app.setStyleSheet("")
+
+
+def test_empty_state_and_refresh_theme(qtbot: Any) -> None:
+    window = MainWindow(sources_factory=factory(FakeIntel), db_path=None)
+    qtbot.addWidget(window)
+    assert window.results_stack.currentIndex() == 0
+    assert window.empty_title.text() == "Nothing scanned yet"
+    _scan(qtbot, window, "no indicators in here")
+    assert window.empty_title.text() == "No indicators found"
+    assert window.results_stack.currentIndex() == 0
+    window.refresh_theme()  # must not fail with or without a run
+
+
+def test_verdict_delegate_paints(qtbot: Any, rules: RuleSet) -> None:
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QStyleOptionViewItem, QTableView
+
+    from ioc_scanner.gui.delegates import VerdictDelegate
+
+    model = ResultsModel()
+    a = ind("9.9.9.66")
+    model.start([a], {}, rules, {a.key: 1})
+    view = QTableView()
+    qtbot.addWidget(view)
+    view.setModel(model)
+    delegate = VerdictDelegate(view)
+    image = QImage(160, 36, QImage.Format.Format_ARGB32)
+    for _ in range(2):  # checking, then a verdict
+        painter = QPainter(image)
+        option = QStyleOptionViewItem()
+        option.rect = image.rect()
+        delegate.paint(painter, option, model.index(0, COL_VERDICT))
+        painter.end()
+        model.add_result(_ok(a, 90))
+    assert delegate.sizeHint(option, model.index(0, COL_VERDICT)).height() >= 32
+
+
+def test_app_version_and_smoke_test(qtbot: Any, tmp_path: Path, capsys: Any) -> None:
+    from ioc_scanner import __version__
+    from ioc_scanner.gui import app as gui_app
+
+    assert gui_app.main(["--version"]) == 0
+    assert __version__ in capsys.readouterr().out
+    out = tmp_path / "smoke.json"
+    assert gui_app._smoke_test(out) == 0
+    facts = json.loads(out.read_text(encoding="utf-8"))
+    assert facts["version"] == __version__
+    assert facts["rules"] > 0
+    assert "virustotal" in facts["sources"]
+    assert facts["icon"] is True

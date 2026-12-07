@@ -3,18 +3,21 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "ioc-triage"
+name = "ioc-scanner"
 dynamic = ["version"]
 description = "Paste an alert, get every indicator checked against free threat-intel sources. CLI and desktop GUI."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-authors = [{ name = "ioc-triage contributors" }]
+authors = [{ name = "ioc-scanner contributors" }]
 keywords = ["ioc", "threat-intel", "triage", "security", "virustotal", "dfir"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
+    "Environment :: X11 Applications :: Qt",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: MacOS X",
     "Intended Audience :: Information Technology",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
@@ -33,15 +36,22 @@ dependencies = [
     "typer>=0.12",
 ]
 
+[project.urls]
+Homepage = "https://github.com/TomKaster/ioc-scanner"
+Issues = "https://github.com/TomKaster/ioc-scanner/issues"
+
 [project.optional-dependencies]
-gui = ["PySide6-Essentials>=6.6"]
+gui = ["PySide6-Essentials>=6.6", "keyring>=24"]
 keyring = ["keyring>=24"]
 
 [project.scripts]
-triage = "ioc_triage.cli:app"
-triage-gui = "ioc_triage.gui.app:main"
+ioc-scanner = "ioc_scanner.cli:app"
+ioc-scanner-gui = "ioc_scanner.gui.app:main"
 
 [dependency-groups]
+build = [
+    "pyinstaller>=6.10",
+]
 dev = [
     "keyring>=24",
     "mypy>=1.10",
@@ -54,10 +64,10 @@ dev = [
 ]
 
 [tool.hatch.version]
-path = "src/ioc_triage/__init__.py"
+path = "src/ioc_scanner/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ioc_triage"]
+packages = ["src/ioc_scanner"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

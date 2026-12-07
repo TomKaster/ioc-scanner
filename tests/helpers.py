@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ioc_triage.models import Indicator, IndicatorType
+from ioc_scanner.models import Indicator, IndicatorType
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

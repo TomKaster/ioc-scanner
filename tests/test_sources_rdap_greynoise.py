@@ -13,13 +13,13 @@ import pytest
 import respx
 
 from helpers import fx, ind
-from ioc_triage.engine.runner import Runner
-from ioc_triage.models import SourceStatus
-from ioc_triage.sources import rdap as rdap_module
-from ioc_triage.sources.base import AuthError, NotFound, QuotaExhausted, RawResponse, Transient
-from ioc_triage.sources.greynoise import API as GN_API
-from ioc_triage.sources.greynoise import GreyNoise
-from ioc_triage.sources.rdap import BOOTSTRAP_URL, RDAP, cache_dir
+from ioc_scanner.engine.runner import Runner
+from ioc_scanner.models import SourceStatus
+from ioc_scanner.sources import rdap as rdap_module
+from ioc_scanner.sources.base import AuthError, NotFound, QuotaExhausted, RawResponse, Transient
+from ioc_scanner.sources.greynoise import API as GN_API
+from ioc_scanner.sources.greynoise import GreyNoise
+from ioc_scanner.sources.rdap import BOOTSTRAP_URL, RDAP, cache_dir
 
 VERISIGN = "https://rdap.verisign.com/com/v1/domain"
 

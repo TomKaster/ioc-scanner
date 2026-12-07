@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from ioc_triage import config
+from ioc_scanner import config
 
 # GUI tests never open a window on screen (and CI has no display).
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -105,19 +105,24 @@ def hermetic_home(
     monkeypatch.chdir(home)
     for spec in config.KEYS:
         monkeypatch.delenv(spec.setting, raising=False)
-    for name in ("IOC_TRIAGE_RULES", "IOC_TRIAGE_ALLOWLIST", "IOC_TRIAGE_FULL_URLS"):
+    for name in ("IOC_SCANNER_RULES", "IOC_SCANNER_ALLOWLIST", "IOC_SCANNER_FULL_URLS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(config.CONFIG_ENV_VAR, str(home / "config.toml"))
-    monkeypatch.setenv("IOC_TRIAGE_DB", str(home / "ioc-triage.sqlite3"))
-    monkeypatch.setenv("IOC_TRIAGE_CACHE_DIR", str(home / "cache"))
+    monkeypatch.setenv("IOC_SCANNER_DB", str(home / "ioc-scanner.sqlite3"))
+    monkeypatch.setenv("IOC_SCANNER_CACHE_DIR", str(home / "cache"))
+    # The old-name migration must never look at (or tidy) the developer's real ioc-triage folders.
+    from ioc_scanner import migrate
+
+    legacy = (home / "legacy-data", home / "legacy-config")
+    monkeypatch.setattr(migrate, "legacy_dirs", lambda: legacy)
     return home
 
 
 @pytest.fixture
 def cache(tmp_path: Path) -> Any:
     """A real SQLite cache in a temp file."""
-    from ioc_triage.engine.cache import Cache
-    from ioc_triage.storage import Database
+    from ioc_scanner.engine.cache import Cache
+    from ioc_scanner.storage import Database
 
     db = Database(tmp_path / "cache.sqlite3")
     yield Cache(db)
@@ -128,7 +133,7 @@ def cache(tmp_path: Path) -> Any:
 def no_rate_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     """End-to-end CLI tests: give every source an unlimited bucket so a 4/min source
     (VirusTotal) doesn't make the test wait in real time."""
-    from ioc_triage.engine.ratelimit import UnlimitedBucket
-    from ioc_triage.engine.runner import Runner
+    from ioc_scanner.engine.ratelimit import UnlimitedBucket
+    from ioc_scanner.engine.runner import Runner
 
     monkeypatch.setattr(Runner, "_bucket_for", lambda self, source: UnlimitedBucket())

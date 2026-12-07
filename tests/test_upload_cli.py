@@ -1,4 +1,4 @@
-"""``triage --hash-file`` and the opt-in ``--upload`` flow (decision 4), all over respx."""
+"""``ioc-scanner --hash-file`` and the opt-in ``--upload`` flow (decision 4), all over respx."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import respx
 from typer.testing import CliRunner
 
 from helpers import fx
-from ioc_triage import cli
-from ioc_triage.cli import app
+from ioc_scanner import cli
+from ioc_scanner.cli import app
 
 runner = CliRunner(env={"COLUMNS": "300"})
 VT = "https://www.virustotal.com/api/v3"
@@ -101,7 +101,7 @@ def test_upload_after_typed_confirmation(sample: Path, vt_unknown: respx.MockRou
     body = vt_unknown["upload"].calls.last.request.content
     assert CONTENT in body and b'filename="invoice.exe"' in body
     assert "Uploaded invoice.exe" in result.output
-    assert f"triage {SHA256}" in result.output
+    assert f"ioc-scanner {SHA256}" in result.output
 
 
 @pytest.mark.parametrize("answer", ["\n", "y\n", "yes\n", "UPLOAD\n", "uploads\n"])

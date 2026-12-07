@@ -5,9 +5,9 @@ import pytest
 import respx
 
 from helpers import fx, ind
-from ioc_triage.models import SourceStatus
-from ioc_triage.sources.abuseipdb import CHECK_URL, AbuseIPDB
-from ioc_triage.sources.base import (
+from ioc_scanner.models import SourceStatus
+from ioc_scanner.sources.abuseipdb import CHECK_URL, AbuseIPDB
+from ioc_scanner.sources.base import (
     AuthError,
     BadInput,
     QuotaExhausted,

@@ -1,5 +1,5 @@
 """Run history: migration 2, recording, listing, loading (raw responses back from the cache),
-clearing, and the `triage history` commands."""
+clearing, and the `ioc-scanner history` commands."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from ioc_triage import storage
-from ioc_triage.cli import app
-from ioc_triage.engine.cache import Cache
-from ioc_triage.hashing import FileHashes
-from ioc_triage.history import History, HistoryError, preview
-from ioc_triage.models import (
+from ioc_scanner import storage
+from ioc_scanner.cli import app
+from ioc_scanner.engine.cache import Cache
+from ioc_scanner.hashing import FileHashes
+from ioc_scanner.history import History, HistoryError, preview
+from ioc_scanner.models import (
     Coverage,
     Indicator,
     IndicatorType,
@@ -29,9 +29,9 @@ from ioc_triage.models import (
     Verdict,
     VerdictLevel,
 )
-from ioc_triage.scan import history_input
-from ioc_triage.sources.base import RawResponse
-from ioc_triage.storage import MIGRATIONS, Database
+from ioc_scanner.scan import history_input
+from ioc_scanner.sources.base import RawResponse
+from ioc_scanner.storage import MIGRATIONS, Database
 
 runner = CliRunner()
 ANSI = re.compile(r"\x1b\[[0-9;]*m")

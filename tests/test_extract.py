@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from ioc_triage.extract import Allowlist, extract
-from ioc_triage.extract.extractor import _psl, normalize_domain, normalize_ip
-from ioc_triage.models import Indicator, IndicatorType
+from ioc_scanner.extract import Allowlist, extract
+from ioc_scanner.extract.extractor import _psl, normalize_domain, normalize_ip
+from ioc_scanner.models import Indicator, IndicatorType
 
 T = IndicatorType
 

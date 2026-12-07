@@ -11,10 +11,10 @@ from typing import Any
 import pytest
 
 from helpers import ind
-from ioc_triage.export import DEFANG_BY_DEFAULT, FORMATS, defang, render
-from ioc_triage.export.csv_ import safe
-from ioc_triage.models import Indicator, Run, Signal, SourceResult, SourceStatus
-from ioc_triage.verdict import load_rules, score_all
+from ioc_scanner.export import DEFANG_BY_DEFAULT, FORMATS, defang, render
+from ioc_scanner.export.csv_ import safe
+from ioc_scanner.models import Indicator, Run, Signal, SourceResult, SourceStatus
+from ioc_scanner.verdict import load_rules, score_all
 
 NAMES = {"virustotal": "VirusTotal", "internetdb": "Shodan InternetDB", "abuseipdb": "AbuseIPDB"}
 
@@ -93,7 +93,7 @@ def test_defang(kind: str, value: str, expected: str) -> None:
 
 
 def test_defanged_values_refang() -> None:
-    from ioc_triage.extract import extract
+    from ioc_scanner.extract import extract
 
     # 203.0.113.0/24 is documentation space the extractor drops, so use a public address.
     for indicator in (URL, ind("ipv4", "8.8.8.8"), DOMAIN, ind("email", "user@phish.net")):
@@ -103,7 +103,7 @@ def test_defanged_values_refang() -> None:
 
 def test_markdown(run: Run) -> None:
     out = render(run, "md", NAMES)
-    assert out.startswith("**IOC triage: 1 malicious, 1 suspicious, 1 no detections, 1 unknown**")
+    assert out.startswith("**IOC Scanner: 1 malicious, 1 suspicious, 1 no detections, 1 unknown**")
     assert "(4 indicator(s), 2026-12-04 09:30 UTC)" in out
     assert "| `hxxps://evil[.]example[.]com/login?x=1` | url | **MALICIOUS** |" in out
     # Only the source links (to virustotal.com) carry the raw value.
@@ -145,7 +145,7 @@ def test_markdown_empty_run() -> None:
 def test_text(run: Run) -> None:
     out = render(run, "txt", NAMES)
     lines = out.splitlines()
-    assert lines[0].startswith("IOC triage: 1 malicious")
+    assert lines[0].startswith("IOC Scanner: 1 malicious")
     assert any(
         line.startswith("MALICIOUS") and "hxxps://evil[.]example[.]com" in line for line in lines
     )

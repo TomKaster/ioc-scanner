@@ -51,4 +51,50 @@ jobs:
       - name: Test
         run: uv run pytest
       - name: Smoke test CLI
-        run: uv run triage --version
+        run: uv run ioc-scanner --version
+
+  # Install the built wheel the way users do (uv tool and pipx, with the GUI extra) and check
+  # both commands start: the packaging check M9 asked for, on every OS.
+  install:
+    name: install / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      QT_QPA_PLATFORM: offscreen
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+      - name: Qt libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0t64
+      - name: Build the wheel
+        run: uv build --wheel
+      - name: uv tool install
+        run: |
+          wheel="$(ls dist/*.whl)"
+          uv tool install "./${wheel}[gui]"
+          bin="$(uv tool dir --bin)"
+          "$bin/ioc-scanner" --version
+          "$bin/ioc-scanner" extract "beacon to hxxp://evil[.]example[.]com from 8.8.8[.]8"
+          "$bin/ioc-scanner-gui" --version
+          "$bin/ioc-scanner-gui" --smoke-test "$RUNNER_TEMP/uv-smoke.json"
+          cat "$RUNNER_TEMP/uv-smoke.json"
+          uv tool uninstall ioc-scanner
+      - name: pipx install
+        run: |
+          wheel="$(ls dist/*.whl)"
+          export PIPX_HOME="$RUNNER_TEMP/pipx" PIPX_BIN_DIR="$RUNNER_TEMP/pipx-bin"
+          pipx install --python "$(uv python find 3.13)" "./${wheel}[gui]"
+          "$PIPX_BIN_DIR/ioc-scanner" --version
+          "$PIPX_BIN_DIR/ioc-scanner-gui" --smoke-test "$RUNNER_TEMP/pipx-smoke.json"
+          cat "$RUNNER_TEMP/pipx-smoke.json"
