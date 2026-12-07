@@ -12,7 +12,8 @@ _Last updated: 2026-12-07. This file is the source of truth for new sessions. Re
 - **PyPI:** `ioc-triage` is taken on PyPI by an unrelated package; `ioc-scanner` was free when checked (2026-12-07, HTTP 404 from the PyPI JSON API). Nothing is published; the README installs from the Git repo or a wheel.
 - **Wording pass (2026-12-07), approved and pushed:** the user asked for plain, non-promotional wording. GUI subtitle is now "Paste an alert, hash, IP, domain or URL, or drop in a file." (was a slogan), the empty-state hint and the pyproject description are plainer, and the README was rewritten shorter and factual (one screenshot; same setup, usage, rules and privacy facts). Screenshots regenerated; 561 tests, ruff and mypy pass.
 - **Repo renamed (2026-12-07)** to https://github.com/TomKaster/ioc-scanner (private; GitHub redirects the old `ioc-triage` URL); `origin` points at the new URL.
-- **Next step:** a `v0.1.0` tag would publish a GitHub release with the installer attached; ask first. Then the stretch items. Still open (ask first): the opt-in live tests (`pytest -m live`).
+- **v0.1.0 released (2026-12-07)** at the user's request: tag `v0.1.0` on 6cacf23; the "Windows GUI installer" workflow built and tested the installer and attached `ioc-scanner-gui-0.1.0-setup.exe` (32 MB) to https://github.com/TomKaster/ioc-scanner/releases/tag/v0.1.0 (generated notes; the repo is private, so only people with access can download it).
+- **Next step:** the user's own check of the installed app with real keys and lookups; then the stretch items. Still open (ask first): the opt-in live tests (`pytest -m live`). Ask before any new tag.
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
 ### What M0/M1 built
