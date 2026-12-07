@@ -10,7 +10,7 @@ sleep.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from dataclasses import dataclass, field
 
 from ioc_triage.engine.cache import Cache, utc_now
@@ -86,7 +86,7 @@ class Runner:
         srcs = list(sources)
         return sum(1 for ind in indicators for s in srcs if s.supports_indicator(ind))
 
-    async def run(self, indicators: Iterable[Indicator]) -> AsyncIterator[SourceResult]:
+    async def run(self, indicators: Iterable[Indicator]) -> AsyncGenerator[SourceResult, None]:
         """Yield one ``SourceResult`` per (indicator, supporting source) pair, in completion
         order. Pairs a source doesn't support yield nothing. A source without its key yields
         ``skipped_no_key`` at once. Errors become results; the iterator itself doesn't raise.

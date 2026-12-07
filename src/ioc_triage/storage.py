@@ -42,6 +42,28 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (source, utc_day)
     );
     """,
+    # 2: run history (decision 7: the raw input text is always stored)
+    """
+    CREATE TABLE runs (
+        id               TEXT PRIMARY KEY,
+        created_at       TEXT NOT NULL,
+        input_sha256     TEXT NOT NULL,
+        input_text       TEXT NOT NULL,
+        indicator_count  INTEGER NOT NULL,
+        summary_json     TEXT NOT NULL
+    );
+    CREATE INDEX runs_created_at ON runs (created_at);
+    CREATE TABLE run_items (
+        run_id        TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+        position      INTEGER NOT NULL,
+        ioc_type      TEXT NOT NULL,
+        value         TEXT NOT NULL,
+        verdict       TEXT NOT NULL,
+        reasons_json  TEXT NOT NULL,
+        PRIMARY KEY (run_id, position)
+    );
+    CREATE INDEX run_items_value ON run_items (ioc_type, value);
+    """,
 )
 
 

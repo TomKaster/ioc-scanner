@@ -4,6 +4,7 @@ Every test runs in an empty temp dir with an in-memory keyring (see conftest).""
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -235,3 +236,32 @@ def test_scan_uses_configured_vt_key(monkeypatch: pytest.MonkeyPatch) -> None:
     assert route.calls.last.request.headers["x-apikey"] == "vt-test-key-123456"
     assert "Not seen by VirusTotal" in result.output
     assert "vt-test-key" not in result.output
+
+
+# --- save_config_values (GUI settings dialog) ---------------------------------------------
+
+
+def test_save_config_values_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "sub" / "config.toml"
+    rules = tmp_path / 'we"ird\rules.toml'
+    config.save_config_values({"rules_file": str(rules), "full_urls": True}, path)
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert data == {"rules_file": str(rules), "full_urls": True}
+    # Other top-level values (a key someone put there by hand) are kept; None removes.
+    path.write_text(path.read_text(encoding="utf-8") + 'vt_api_key = "abc"\n', encoding="utf-8")
+    config.save_config_values({"rules_file": None, "allowlist_file": "a.txt"}, path)
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert data == {"full_urls": True, "vt_api_key": "abc", "allowlist_file": "a.txt"}
+
+
+def test_save_config_values_refuses_what_it_cant_keep(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("[section]\nx = 1\n", encoding="utf-8")
+    with pytest.raises(config.ConfigWriteError, match="edit it by hand"):
+        config.save_config_values({"full_urls": True}, path)
+    assert path.read_text(encoding="utf-8") == "[section]\nx = 1\n"
+    path.write_text("not = = toml", encoding="utf-8")
+    with pytest.raises(config.ConfigWriteError, match="can't read"):
+        config.save_config_values({"full_urls": True}, path)
+    with pytest.raises(config.ConfigWriteError, match="not a writable setting"):
+        config.save_config_values({"vt_api_key": "x"}, path)

@@ -178,6 +178,10 @@ class Cache:
     async def quota_used(self, source: str) -> int:
         return await asyncio.to_thread(self._quota_used, source)
 
+    def quota_used_now(self, source: str) -> int:
+        """Synchronous ``quota_used`` for callers with no event loop (the GUI status bar)."""
+        return self._quota_used(source)
+
     async def mark_quota_exhausted(self, source: str, limit: int) -> None:
         """The source said the daily quota is gone: record that for other processes too."""
         await asyncio.to_thread(self._exhaust, source, limit)

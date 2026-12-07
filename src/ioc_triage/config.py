@@ -11,7 +11,10 @@ Every key is optional: the tool works with none. Keys are never printed in full.
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -257,3 +260,60 @@ def mask(value: str | None) -> str:
     if len(value) <= 8:
         return "*" * len(value)
     return f"****{value[-4:]}"
+
+
+# --- writing config.toml (GUI settings dialog) ----------------------------------------------
+
+# The settings the GUI may write to config.toml. API keys are never written there: they go to
+# the keyring.
+WRITABLE_CONFIG = frozenset({"rules_file", "allowlist_file", "full_urls"})
+
+
+class ConfigWriteError(RuntimeError):
+    pass
+
+
+def _toml_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return repr(value)
+    if isinstance(value, str):
+        # JSON string escapes (\" \ \n \uXXXX ...) are all valid TOML basic-string escapes.
+        return json.dumps(value)
+    raise ConfigWriteError(f"can't write a {type(value).__name__} value to config.toml")
+
+
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key)
+
+
+def save_config_values(updates: dict[str, str | bool | None], path: Path | None = None) -> Path:
+    """Set (or, with ``None``, remove) top-level settings in config.toml, keeping every other
+    top-level value. Files with tables or arrays aren't rewritten (that would lose comments and
+    structure we can't reproduce); the error says to edit the file by hand."""
+    unknown = set(updates) - WRITABLE_CONFIG
+    if unknown:
+        raise ConfigWriteError(f"not a writable setting: {', '.join(sorted(unknown))}")
+    path = path or config_path()
+    current: dict[str, Any] = {}
+    if path.exists():
+        try:
+            current = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ConfigWriteError(f"can't read {path}: {exc}") from exc
+    for key, value in updates.items():
+        if value is None or value == "":
+            current.pop(key, None)
+        else:
+            current[key] = value
+    try:
+        lines = [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in current.items()]
+    except ConfigWriteError as exc:
+        raise ConfigWriteError(
+            f"{path} has values this dialog can't keep ({exc}); edit it by hand"
+        ) from exc
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = "# ioc-triage settings. Written by triage-gui; API keys are kept in the keyring.\n"
+    path.write_text(header + "".join(f"{line}\n" for line in lines), encoding="utf-8")
+    return path

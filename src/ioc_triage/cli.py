@@ -6,15 +6,12 @@ import asyncio
 import codecs
 import json
 import sys
-import uuid
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
-import httpx
 import typer
 from pydantic import TypeAdapter
 from rich.console import Console
@@ -32,6 +29,8 @@ from ioc_triage.export import FORMATS as EXPORT_FORMATS
 from ioc_triage.export import render as render_export
 from ioc_triage.extract import Allowlist, extract
 from ioc_triage.hashing import FileHashes, hash_file, human_size
+from ioc_triage.history import History
+from ioc_triage.history_cli import history_app
 from ioc_triage.models import (
     Indicator,
     IndicatorType,
@@ -42,17 +41,23 @@ from ioc_triage.models import (
     Verdict,
     VerdictLevel,
 )
+from ioc_triage.scan import (
+    UPLOAD_WORD,
+    history_input,
+    http_client,
+    make_run,
+    merge_file_indicators,
+    upload_file,
+)
 from ioc_triage.sources.base import (
-    QuotaExhausted,
-    RateLimited,
     Source,
     SourceError,
     SourceOptions,
 )
 from ioc_triage.sources.registry import build_sources
-from ioc_triage.sources.virustotal import QUOTA_RETRY_AFTER, VirusTotal
+from ioc_triage.sources.virustotal import VirusTotal
 from ioc_triage.storage import Database, SchemaTooNewError, default_db_path
-from ioc_triage.verdict import RulesError, RuleSet, load_rules, score_all
+from ioc_triage.verdict import RulesError, RuleSet, load_rules
 from ioc_triage.verdict.rules import default_rules_text
 
 DEFAULT_COMMAND = "scan"
@@ -169,11 +174,22 @@ def _load_indicators(
     allowlist_file: Path | None,
     no_derived: bool,
 ) -> list[Indicator]:
+    return _read_and_extract(text, file, allow, allowlist_file, no_derived)[1]
+
+
+def _read_and_extract(
+    text: str | None,
+    file: Path | None,
+    allow: list[str] | None,
+    allowlist_file: Path | None,
+    no_derived: bool,
+) -> tuple[str, list[Indicator]]:
+    """The input text and the indicators found in it."""
     content = _read_input(text, file)
     entries = list(allow or [])
     if allowlist_file is not None:
         entries += allowlist_file.read_text(encoding="utf-8-sig").splitlines()
-    return extract(content, allowlist=Allowlist(entries), derived=not no_derived)
+    return content, extract(content, allowlist=Allowlist(entries), derived=not no_derived)
 
 
 @app.command("extract")
@@ -226,12 +242,7 @@ _STATUS_STYLE: dict[SourceStatus, tuple[str, str]] = {
 }
 
 
-def _http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        timeout=httpx.Timeout(20.0, connect=10.0),
-        headers={"User-Agent": f"ioc-triage/{__version__}"},
-        follow_redirects=False,
-    )
+_http_client = http_client
 
 
 def _result_row(result: SourceResult, ind_width: int) -> Table:
@@ -374,14 +385,10 @@ def scan_cmd(
         allowlist_file = settings.allowlist_file
     files = _hash_files(hash_files or [])
     indicators: list[Indicator] = []
+    input_text = ""
     if not files or text is not None or file is not None:
-        indicators = _load_indicators(text, file, allow, allowlist_file, no_derived)
-    known = {i.key for i in indicators}
-    for fh in files:
-        hashed = _file_indicator(fh)
-        if hashed.key not in known:
-            known.add(hashed.key)
-            indicators.append(hashed)
+        input_text, indicators = _read_and_extract(text, file, allow, allowlist_file, no_derived)
+    indicators = merge_file_indicators(indicators, files)
     console = Console(highlight=False)
     if files and not to_stdout:
         _print_file_hashes(files, console)
@@ -396,7 +403,9 @@ def scan_cmd(
         results, names = asyncio.run(
             _scan_async(indicators, cache, settings.keys(), options, not refresh, live)
         )
-    run = _make_run(indicators, results, rules, names)
+        run = make_run(indicators, results, rules, names)
+        if cache is not None and indicators:
+            History(cache.db).record(run, history_input(input_text, files), names)
 
     if to_stdout:
         assert export_fmt is not None
@@ -416,8 +425,6 @@ def scan_cmd(
 
 # --- local files (M7) -----------------------------------------------------------------------
 
-UPLOAD_WORD = "upload"
-
 
 def _hash_files(paths: list[Path]) -> list[FileHashes]:
     out: list[FileHashes] = []
@@ -429,10 +436,6 @@ def _hash_files(paths: list[Path]) -> list[FileHashes]:
                 f"Cannot read {path}: {exc.strerror}", param_hint="--hash-file"
             ) from exc
     return out
-
-
-def _file_indicator(fh: FileHashes) -> Indicator:
-    return Indicator(type=IndicatorType.SHA256, value=fh.sha256, original=fh.path.name)
 
 
 def _print_file_hashes(files: list[FileHashes], console: Console) -> None:
@@ -515,26 +518,10 @@ def _offer_uploads(
 
 
 async def _upload_async(fh: FileHashes, api_key: str, cache: Cache | None, console: Console) -> str:
-    async with _http_client() as client:
-        vt = VirusTotal(client, api_key)
-        for attempt in range(2):
-            limit = vt.rate.per_day
-            if cache is not None and limit and not await cache.try_consume_quota(vt.name, limit):
-                raise QuotaExhausted(f"daily quota of {limit} used up (resets 00:00 UTC)")
-            try:
-                analysis = await vt.upload(fh.path)
-            except RateLimited as exc:
-                if attempt:
-                    raise
-                wait = exc.retry_after or QUOTA_RETRY_AFTER
-                console.print(f"VirusTotal rate limit; waiting {wait:.0f} s before retrying.")
-                await _sleep(wait)
-                continue
-            if cache is not None:
-                # The cached "not found" is now wrong; the next scan should ask again.
-                await cache.forget(vt.name, IndicatorType.SHA256, fh.sha256)
-            return analysis
-    raise AssertionError("unreachable")
+    def on_wait(seconds: float) -> None:
+        console.print(f"VirusTotal rate limit; waiting {seconds:.0f} s before retrying.")
+
+    return await upload_file(fh, api_key, cache, on_wait=on_wait, sleep=_sleep)
 
 
 _sleep = asyncio.sleep
@@ -583,21 +570,6 @@ def _load_rules_or_fail(path: Path | None) -> RuleSet:
         return load_rules(path)
     except RulesError as exc:
         raise typer.BadParameter(str(exc), param_hint="--rules") from exc
-
-
-def _make_run(
-    indicators: list[Indicator],
-    results: list[SourceResult],
-    rules: RuleSet,
-    names: dict[str, str],
-) -> Run:
-    return Run(
-        id=uuid.uuid4().hex,
-        created_at=datetime.now(UTC),
-        indicators=indicators,
-        results=results,
-        verdicts=score_all(indicators, results, rules, names),
-    )
 
 
 @contextmanager
@@ -802,4 +774,5 @@ def rules_cmd(
 
 
 app.add_typer(config_app, name="config")
+app.add_typer(history_app, name="history")
 app.command("setup")(setup_cmd)

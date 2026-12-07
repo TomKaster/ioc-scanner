@@ -5,7 +5,7 @@ URLs, emails) extracted and, in later milestones, checked against several free t
 sources at once, with one verdict per indicator, ready to paste into a ticket.
 
 > **Status: pre-alpha.** Indicator extraction, key management, lookups in seven sources,
-> verdicts, exports and local file hashing work today. The desktop GUI is still being built.
+> verdicts, exports, local file hashing, run history and the desktop GUI work today.
 
 - A personal, open-source tool. **Bring your own free API keys**; you are responsible for
   following each source's terms. It works with **zero keys**: extraction runs fully offline.
@@ -93,6 +93,33 @@ Extraction refangs common defanging (`hxxp`, `[.]`, `(.)`, `(dot)`, `[@]`, `[at]
 validates domains against the Public Suffix List (bundled snapshot, no network), drops
 private and reserved IPs, and adds derived indicators: an email's domain and a URL's host.
 
+### Desktop GUI
+
+```sh
+triage-gui        # needs the [gui] extra
+```
+
+Paste text (or drop files on the text box to hash them locally) and press **Scan**. Rows fill
+in as each source answers; select one to see every source's summary, signals, raw JSON and an
+"Open in browser" link. **Copy Markdown** puts the ticket-ready export on the clipboard;
+**Save CSV/JSON** write files. The chips under the text box show which sources have a key, the
+status bar shows today's VirusTotal quota and the lookups still queued, and **Cancel** stops a
+scan (its partial results stay on screen but aren't saved). **Edit > Settings** stores keys in
+the keyring and sets the rules file, allowlist file and the full-URL default (in `config.toml`).
+For a dropped file VirusTotal hasn't seen, the detail pane offers **Upload to VirusTotal...**
+with the same typed `upload` confirmation as the CLI.
+
+### History
+
+```sh
+triage history list          # recent scans, newest first
+triage history clear         # delete them all (asks first; -y skips the question)
+```
+
+Every scan that uses the local database is saved, **including the full text you scanned**, so
+you can reopen it later (the GUI's History panel). `--no-cache` scans are not saved. The
+lookup cache is separate: clearing history keeps it.
+
 ## API keys
 
 Every key is optional; sources without one are skipped. Run `triage setup` to go through
@@ -159,8 +186,12 @@ cached). It lives in your user data folder:
 - Linux: `~/.local/share/ioc-triage/ioc-triage.sqlite3`
 
 Set `IOC_TRIAGE_DB` to use another file. The RDAP bootstrap (which registry serves which TLD)
-is kept for 24 hours in your user cache folder (`IOC_TRIAGE_CACHE_DIR` overrides it). The database holds the indicators you looked up and
-the sources' answers; treat it as alert data.
+is kept for 24 hours in your user cache folder (`IOC_TRIAGE_CACHE_DIR` overrides it).
+
+**The database holds alert content:** the full text of every saved scan, the indicators you
+looked up and the sources' answers. Treat the file as you would the alerts themselves.
+`triage history clear` (or **Clear history...** in the GUI) deletes the saved scans and their
+text, overwriting the deleted data in the file.
 
 ## Sources
 

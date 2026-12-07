@@ -1,16 +1,17 @@
 # IOC Triage Workbench: Handoff
 
-_Last updated: 2026-12-04. This file is the source of truth for new sessions. Read all of it before writing code._
+_Last updated: 2026-12-07. This file is the source of truth for new sessions. Read all of it before writing code._
 
 ## Status
 - **M0, M1 and M2 are done (2026-12-04)**, committed and pushed to https://github.com/TomKaster/ioc-triage (private; it replaced the earlier `IOC-Scanner` repo); CI passes.
 - **M3 to M7 are done (2026-12-04)**, built in one go at the user's request, approved, pushed to origin/main and green in CI on all 7 jobs. `uv run pytest` passes (510 tests, also with `-W error`); ruff and mypy are clean.
-- **Next step:** M8 (desktop GUI). M8 must also add run history (the `runs`/`run_items` tables as a new migration, `triage history clear`, decision 7), which M5 deferred to the History panel. Still open from earlier: opt-in live tests (`pytest -m live`) were never added, so the keyed sources' fixtures are hand-built, not recorded. CI's forced colour means CLI tests that check error panels must strip ANSI codes (see `plain()` in `test_upload_cli.py`).
+- **M8 is done (2026-12-07)**, approved and pushed to origin/main. Desktop GUI (`triage-gui`) plus run history (migration 2, `triage history list|clear`). `uv run pytest` passes (551 tests, also with `-W error`); ruff and mypy are clean. CI now installs Qt's system libraries on Linux. Not done yet: the user's manual check of `triage-gui` with real lookups on Windows (the window was only checked with scripted fake sources).
+- **Next step:** M9 (release polish). Still open from earlier: opt-in live tests (`pytest -m live`) were never added, so the keyed sources' fixtures are hand-built, not recorded. CI's forced colour means CLI tests that check error panels must strip ANSI codes (see `plain()` in `test_upload_cli.py`).
 - Machine: Windows 11, Python 3.12.3. `uv` 0.13.13 was installed with `pip install --user uv` into `%APPDATA%\Python\Python312\Scripts`, which is **not on PATH**. Either add it, or run `python -m uv ...`. `pipx` is still not installed. `uv tool install .` was checked in an isolated tool dir and works.
 
 ### What M0/M1 built
 - **M0:** `pyproject.toml` (hatchling, src layout, version from `src/ioc_triage/__init__.py`, scripts `triage` and `triage-gui`, extras `gui` and `keyring`, a `dev` dependency group, ruff/pytest/mypy config), `uv.lock`, MIT `LICENSE`, `.gitignore` (ignores `.env*` except `.env.example`), `.env.example`, a README stub, and `.github/workflows/ci.yml` (Linux and Windows × Python 3.11 to 3.13, plus macOS on 3.13 only, because macOS runners queue for a long time and cost about 10× the Actions minutes on a private repo; a newer push cancels a superseded run. Steps: `uv sync --locked`, ruff, format check, mypy, pytest, `triage --version`). CI passes on GitHub. Its actions are `actions/checkout@v7` and `astral-sh/setup-uv@v10.4.2`, both on Node 24. If a macOS job fails after 15 minutes with "The job was not acquired by Runner", that is GitHub's macOS runner shortage, not a test failure; re-run it with `gh run rerun <id> --failed`.
-- `triage-gui` is a stub (`gui/app.py`): it says the `[gui]` extra is needed, or that the GUI arrives in M8, and exits 1.
+- `triage-gui` was a stub until M8 (see "What M8 built").
 - **M1:** `models.py` (`IndicatorType`, a frozen `Indicator` with `type`/`value`/`original`/`derived_from`), and `extract/`:
   - `refang.py`: `hxxp(s)`, `fxp`, `[.]`/`(.)`/`{.}`, `[dot]`, `[@]`/`[at]`, `[:]`, `[://]`, `[/]`, `\.`. `refang_with_map` maps every output character back to the original, so `original` is the text exactly as written.
   - `patterns.py`: loose candidate regexes, plus `strip_trailing`, which trims trailing punctuation and closing brackets with no matching opener.
@@ -45,6 +46,29 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 - **Tests (now 331):** `test_config.py` (layering, origins, masking, every command), `test_sources_virustotal.py`. `conftest.py` is now hermetic: each test runs in an empty temp dir with no key env vars, a non-existent config path, a temp DB and an in-memory `FakeKeyring`; a shared `cache` fixture. VT fixtures in `tests/fixtures/virustotal/` are **hand-built from the documented shapes** (recording needs a real key); its README says so.
 - **Dependencies:** `pydantic-settings>=2.4` (brings `python-dotenv`); `keyring` joins the dev group.
 
+### What M8 built
+- **Dependencies:** the `gui` extra is now **`PySide6-Essentials>=6.6`** (QtCore/QtGui/QtWidgets only; full `PySide6` pulls in WebEngine, hundreds of MB more). The dev group adds `pyside6-essentials` and `pytest-qt`, so GUI tests run everywhere. `tests/conftest.py` sets `QT_QPA_PLATFORM=offscreen`. CI's Linux jobs `apt-get install` libegl1, libgl1, libxkbcommon0, libfontconfig1, libdbus-1-3, libglib2.0-0t64 first.
+- **Run history (decision 7):** migration 2 adds `runs(id, created_at, input_sha256, input_text, indicator_count, summary_json)` and `run_items(run_id → runs ON DELETE CASCADE, position, ioc_type, value, verdict, reasons_json)`. `history.py`: `History.record(run, input_text, names)`, `list(limit)` (newest first, with a per-verdict tally and a one-line preview), `count()`, `load(id)` → `StoredRun(run, names, input_text)`, `delete(id)`, `clear()`. `summary_json` is a versioned snapshot (`names`, `tally`, the whole `Run`) **without the raw responses**; `load` puts each raw response back from the cache while the cache still has it (the GUI says so when it doesn't). `clear()` deletes with `PRAGMA secure_delete` and then `wal_checkpoint(TRUNCATE)`, and a test checks the text is gone from the file bytes.
+- **CLI:** every `scan` that uses the database and finds indicators is recorded (`--no-cache` scans are not). Hashed files are stored as `[file] NAME sha256=...` lines, never their contents. New `triage history list [-n N]` and `triage history clear [-y]` (asks first; exit 1 if declined; the cache is kept). `history` is a subcommand, so scanning the literal word needs `triage scan history`.
+- **`scan.py`** (shared by CLI and GUI): `http_client()`, `make_run()`, `file_indicator()`, `merge_file_indicators()`, `history_input()`, `UPLOAD_WORD`, and `upload_file(fh, key, cache, on_wait=, sleep=)` (the M7 upload logic moved out of `cli.py`; the CLI wraps it). `Runner.run` is now typed `AsyncGenerator`. `Cache.quota_used_now()` is a sync read for the status bar. `config.save_config_values()` writes `rules_file`/`allowlist_file`/`full_urls` to `config.toml`, keeps other top-level values, and refuses (`ConfigWriteError`) files with tables/arrays or that don't parse, rather than lose content.
+- **GUI (`gui/`):**
+  - `worker.py`: `ScanThread(QThread)` runs `asyncio.run` on its own loop: hashes dropped files, extracts (allowlist from settings), emits `planned(ScanPlan)` (indicators, names, expected lookups per indicator, file hashes), `result(SourceResult)` per answer and `done(ScanOutcome)`; saves the run to history. `cancel()` is thread-safe (`call_soon_threadsafe` on the consumer task; the stream is closed with `aclosing`, which cancels the runner's workers). Sources come from an injectable `sources_factory(client)` (tests use scripted fakes). `UploadThread` wraps `upload_file`.
+  - `results_model.py`: `ResultsModel(QAbstractTableModel)`, columns Indicator, Type, Verdict, Top reason, Sources. Each result re-scores only its indicator. While lookups are pending: "checking..." (unless a reason already matched) and "1/2 (1 pending)". Verdict colours match the CLI. Top reason falls back to the exports' notes ("no rule matched", "no API key for ...", errors).
+  - `detail_pane.py`: an Overview tab (value, as written, derived from, verdict, reasons, notes, and the upload button when allowed) and one tab per source (status, summary, signals, "Open in browser", raw JSON). The selected source tab stays selected when moving between rows.
+  - `main_window.py`: paste box that takes dropped local files (hashed, never uploaded), Add/Clear files, "Send full URLs" toggle, Scan/Cancel, source chips ("VirusTotal ✓", "AbuseIPDB: no key", "GreyNoise ✓ (keyless)"), Copy Markdown / Save CSV / Save JSON, History dock, status bar with VirusTotal quota today and queued lookups, Edit > Settings.
+  - `history_panel.py`: list of saved scans (local time, count, tally; preview as tooltip), Open/double-click loads a run (table, details, and the original text back in the paste box), "Clear history..." asks first.
+  - `settings_dialog.py`: per key a password field (shows masked value and origin), Remove (keyring only), Get a key; rules/allowlist file pickers; full-URL default. Paths are checked before anything is saved. Keys only ever go to the keyring.
+  - `upload_dialog.py`: the decision-4 warning; Upload is enabled only for the exact word `upload` (case-sensitive, spaces trimmed).
+- **Tests (now 551):** `test_history.py` (migration from a v1 DB, record/list/load, raw from cache and expiry, damaged rows, cascade, secure clear, CLI recording and `history` commands), `test_gui.py` (model, worker flow, cancel before and during a scan, unreadable file, main window end to end with clipboard and exports, history load and clear, rules/allowlist from settings, upload gating and dialog, settings dialog, chips, missing PySide6), config writer tests in `test_config.py`. Message boxes are recorded instead of shown.
+
+### Decisions made while building M8 (no need to revisit unless the user asks)
+- **The CLI records history too**, not only the GUI, whenever it uses the database; `--no-cache` means no database, so no history. There is no separate opt-out flag (decision 7 says the text is always stored).
+- **Cancelled scans are not saved** to history (they'd look complete later); their partial results stay in the window and can be exported.
+- **History snapshots leave raw responses out**; raw JSON comes back from the cache while it lasts.
+- **No analysis polling after a GUI upload either**: a message gives the analysis id and VirusTotal link and says to scan again later. Upload is offered only for files dropped in the current scan (a run loaded from history has no files).
+- **`PySide6-Essentials` instead of `PySide6`** for the `gui` extra (same API for what we use, far smaller install).
+- GUI settings write `config.toml` only for the three non-key options; the dialog refuses to rewrite a `config.toml` with tables or arrays.
+
 ### What M7 built
 - **`hashing.py`:** `hash_file(path, chunk_size=1 MiB)` gives `FileHashes(path, size, md5, sha1, sha256)` in one streaming pass (`usedforsecurity=False` for MD5/SHA-1); `human_size()`.
 - **`VirusTotal.upload(path)`:** `POST /files` (multipart field `file`) for files up to 32 MB; bigger ones `GET /files/upload_url` first (the answer's `data` is a one-time URL, which must be https) and post there; over 650 MB is `BadInput` before any request. Returns the analysis id (`data.type == "analysis"`); errors map through the same `check()` as lookups. Upload timeout 600 s.
@@ -55,7 +79,7 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 ### Decisions made while building M7 (no need to revisit unless the user asks)
 - **`--hash-file` is a repeatable option on `scan`** (`--hash-file a --hash-file b`), since Typer has no variadic options; `triage --hash-file X` still works through the default-command routing.
 - **The confirmation word is case-sensitive** (`upload`, not `UPLOAD`) and leading/trailing spaces are ignored.
-- **No analysis polling.** The CLI prints the analysis id and the VirusTotal link and tells you to scan the hash again later; waiting minutes inside the CLI wasn't worth it. The GUI can poll in M8 if wanted.
+- **No analysis polling.** The CLI prints the analysis id and the VirusTotal link and tells you to scan the hash again later; waiting minutes inside the CLI wasn't worth it. M8 decided the GUI doesn't poll either.
 - **Tests never use EICAR**, because antivirus on Windows runners may quarantine it mid-test.
 
 ### What M6 built
@@ -81,7 +105,7 @@ _Last updated: 2026-12-04. This file is the source of truth for new sessions. Re
 ### Decisions made while building M5 (no need to revisit unless the user asks)
 - **"info" severity** was added for context reasons (GreyNoise RIOT, CVEs on exposed services) that never change the verdict and don't block "no detections".
 - **`no_detections` also needs `min_engines = 1`**, so a URL VirusTotal knows but hasn't analysed yet stays unknown.
-- **Run history is not stored yet.** The `runs`/`run_items` tables, `triage history clear` and decision 7's raw-text storage are left for when history is first used (the M8 History panel); no milestone in M3 to M7 reads them.
+- **Run history is not stored yet.** The `runs`/`run_items` tables, `triage history clear` and decision 7's raw-text storage are left for when history is first used (the M8 History panel); no milestone in M3 to M7 reads them. (Done in M8.)
 
 ### What M4 built
 - **`sources/abuseipdb.py`:** `/check?ipAddress=&maxAgeInDays=90`, headers `Key` and `Accept: application/json`. 60/min (burst 3), 1,000/day quota, TTL 12 h. Signals `confidence`, `total_reports`, `distinct_users`, `is_whitelisted` (only when not null), `is_tor`, `usage_type`, `country`, `isp`, `last_reported_at`. Every IP is `ok` (no reports is not "not found"). 429 with `X-RateLimit-Remaining: 0` is `QuotaExhausted`, any other 429 is `RateLimited(Retry-After)`; error text from `errors[0].detail`.
@@ -296,7 +320,7 @@ class Source(ABC):
 - **M7 Local files:**
   - `triage --hash-file path...` streams hashlib in chunks and looks up only the SHA256.
   - Opt-in `--upload` with a typed confirmation for each file, and only after a "not found" lookup (see decision 4).
-- **M8 Desktop GUI (PySide6):** `triage-gui` opens a window with these parts:
+- **M8 Desktop GUI (PySide6):** (built 2026-12-07; see "What M8 built") `triage-gui` opens a window with these parts:
   - **Top:** a paste box that also accepts dropped files (each file is hashed locally, never uploaded), a **Scan** button, and source-status chips such as "VT ✓" or "AbuseIPDB: no key".
   - **Middle:** a results table with columns Indicator, Type, Verdict (colored badge), Top reason and Sources answered. Rows fill in live from the worker thread.
   - **Bottom:** a detail pane with one tab per source: its summary, an "Open in browser" link to that source's page, and the raw JSON.

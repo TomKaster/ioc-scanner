@@ -14,6 +14,7 @@ never reach a test (and tests never write to the real data or cache folders).
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,9 @@ from typing import Any
 import pytest
 
 from ioc_triage import config
+
+# GUI tests never open a window on screen (and CI has no display).
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 class NetworkAccessError(RuntimeError):
