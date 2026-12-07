@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         titles.setSpacing(0)
         title = QLabel("IOC Scanner")
         title.setObjectName("Title")
-        subtitle = QLabel("Paste an alert. Every indicator, every source, one verdict.")
+        subtitle = QLabel("Paste an alert, hash, IP, domain or URL, or drop in a file.")
         subtitle.setObjectName("Subtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -325,8 +325,8 @@ class MainWindow(QMainWindow):
         self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(self.empty_title)
         self.empty_hint = QLabel(
-            "Paste alert text above, or drop files on it to hash them, then press Scan.\n"
-            "Hashes, IPs, domains, URLs and emails are found for you, defanged or not."
+            "Paste text above or drop files on it, then press Scan.\n"
+            "Finds hashes, IPs, domains, URLs and emails, defanged or not."
         )
         self.empty_hint.setObjectName("Muted")
         self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)

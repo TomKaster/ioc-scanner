@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "ioc-scanner"
 dynamic = ["version"]
-description = "Paste an alert, get every indicator checked against free threat-intel sources. CLI and desktop GUI."
+description = "Extract IOCs from text and look them up in free threat-intel sources. CLI and desktop GUI."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
