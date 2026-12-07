@@ -25,6 +25,8 @@ from ioc_triage.sources.base import RawResponse
 from ioc_triage.storage import Database
 
 SNAPSHOT_VERSION = 1
+# Plain strings: `"x" in VerdictLevel` raises TypeError on Python 3.11.
+_LEVELS = frozenset(level.value for level in VerdictLevel)
 
 
 def _ts(when: datetime) -> str:
@@ -139,7 +141,7 @@ class History:
         out: list[RunSummary] = []
         for row in self.db.execute(sql, params):
             raw_tally = json.loads(row["tally"] or "{}")
-            tally = {VerdictLevel(k): int(n) for k, n in raw_tally.items() if k in VerdictLevel}
+            tally = {VerdictLevel(k): int(n) for k, n in raw_tally.items() if k in _LEVELS}
             out.append(
                 RunSummary(
                     id=row["id"],
